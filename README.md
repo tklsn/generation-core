@@ -61,7 +61,15 @@ e instale com `pnpm add @tklsn/generation-core`. O token precisa de `read:packag
 
 ## Publicação
 
-Igual aos outros pacotes da org: cada push na `main` roda `.github/workflows/main.yaml`, que executa `npm run release` (lint, testes, build e `npm publish`). **Suba a `version` no `package.json` antes do merge**, senão a publicação falha por versão repetida.
+Igual aos outros pacotes da org: cada push na `main` roda `.github/workflows/main.yaml`, que executa `npm run release` (lint, testes, build e `npm publish`). A versão e o `CHANGELOG.md` saem do [changelogen](https://github.com/unjs/changelogen), a partir de commits no padrão Conventional Commits (`feat:`, `fix:` …).
+
+Antes de abrir o PR de uma nova versão, no próprio branch:
+
+```bash
+pnpm changelog   # changelogen --release --no-tag --no-github: sobe a versão, atualiza o CHANGELOG.md e cria o commit chore(release)
+```
+
+`pnpm bump` só sobe a versão no `package.json`. Sem subir a versão, a publicação falha por versão repetida.
 
 ## Desenvolvimento
 
