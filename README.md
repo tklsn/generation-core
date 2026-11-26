@@ -66,7 +66,7 @@ Igual aos outros pacotes da org: cada push na `main` roda `.github/workflows/mai
 Antes de abrir o PR de uma nova versão, no próprio branch:
 
 ```bash
-pnpm changelog   # changelogen --release --no-tag: sobe a versão, atualiza o CHANGELOG.md e cria o commit chore(release)
+pnpm changelog   # changelogen --release --no-tag --no-github: sobe a versão, atualiza o CHANGELOG.md e cria o commit chore(release)
 ```
 
 `pnpm bump` só sobe a versão no `package.json`. Sem subir a versão, a publicação falha por versão repetida.

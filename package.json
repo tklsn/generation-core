@@ -1,6 +1,6 @@
 {
   "name": "@tklsn/generation-core",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Pipeline de geração de artefatos (contexto, requisitos, plano, escopo, arquitetura, épicos, histórias e BDD) compartilhado entre D.E.C.K e Sofia.",
   "type": "module",
   "license": "UNLICENSED",
@@ -34,7 +34,7 @@
     "test:watch": "vitest",
     "release": "npm run lint && npm run test && npm run build && npm publish",
     "bump": "changelogen --bump",
-    "changelog": "changelogen --release --no-tag"
+    "changelog": "changelogen --release --no-tag --no-github --hideAuthorEmail"
   },
   "dependencies": {
     "openai": "^7.57.0",
