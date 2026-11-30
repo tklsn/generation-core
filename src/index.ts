@@ -12,3 +12,4 @@ export { createState, retryArtifact, runPipeline } from "./pipeline/run.js";
 export type { CreateStateInput, PipelineOptions } from "./pipeline/run.js";
 export { isStructuredToolResultAcceptable, parsePartialJson } from "./json.js";
 export * from "./export/index.js";
+export { artifactToMarkdown, FIELD_LABELS } from "./markdown.js";

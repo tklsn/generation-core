@@ -1,6 +1,18 @@
 # Changelog
 
 
+## v0.1.2
+
+[compare changes](https://github.com/tklsn/generation-core/compare/f885646...v0.1.2)
+
+### 🚀 Enhancements
+
+- ArtifactToMarkdown converte o JSON de um artefato em Markdown ([3dcd606](https://github.com/tklsn/generation-core/commit/3dcd606))
+
+### ❤️ Contributors
+
+- Sidney Alex
+
 ## v0.1.1
 
 
