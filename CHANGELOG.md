@@ -1,6 +1,27 @@
 # Changelog
 
 
+## v0.1.3
+
+
+### 🚀 Enhancements
+
+- Pipeline de geração compartilhado (fase1 #4) ([#4](https://github.com/tklsn/generation-core/issues/4))
+- Formato de exportação do projeto (fase1 #5) ([#5](https://github.com/tklsn/generation-core/issues/5))
+- ArtifactToMarkdown converte o JSON de um artefato em Markdown ([3dcd606](https://github.com/tklsn/generation-core/commit/3dcd606))
+- Diagnóstico de erros no pipeline (onError, motivo no IncompleteResponseError, limpeza de erros residuais) ([9cf8736](https://github.com/tklsn/generation-core/commit/9cf8736))
+
+### 🏡 Chore
+
+- Init repository ([7abf018](https://github.com/tklsn/generation-core/commit/7abf018))
+- Adiciona changelogen e o CHANGELOG da v0.1.0 ([e464c31](https://github.com/tklsn/generation-core/commit/e464c31))
+- **release:** V0.1.1 ([f885646](https://github.com/tklsn/generation-core/commit/f885646))
+- **release:** V0.1.2 ([d9752a6](https://github.com/tklsn/generation-core/commit/d9752a6))
+
+### ❤️ Contributors
+
+- Sidney Alex
+
 ## v0.1.2
 
 [compare changes](https://github.com/tklsn/generation-core/compare/f885646...v0.1.2)
