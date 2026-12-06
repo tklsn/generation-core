@@ -27,8 +27,18 @@ export class EmptyResponseError extends Error {
 }
 
 export class IncompleteResponseError extends Error {
-  constructor() {
-    super("Resposta incompleta do modelo — o JSON retornado está inválido ou com campos vazios.");
+  /** Trecho (até 500 caracteres) do que o modelo devolveu, para diagnóstico. */
+  readonly snippet?: string;
+
+  constructor(
+    /** O que faltou: "JSON inválido" ou o campo vazio/ausente. */
+    readonly reason?: string,
+    raw?: string,
+  ) {
+    super(
+      `Resposta incompleta do modelo — o JSON retornado está inválido ou com campos vazios${reason ? ` (${reason})` : ""}.`,
+    );
     this.name = "IncompleteResponseError";
+    this.snippet = raw?.slice(0, 500);
   }
 }

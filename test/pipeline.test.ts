@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   DOCUMENT_STEPS,
+  IncompleteResponseError,
   MissingModelError,
   MockProvider,
   createState,
@@ -212,6 +213,40 @@ describe("falha e retentativa", () => {
     const state = await runPipeline(newState(), fastOpts(provider));
     expect(state.status.expandedPrompt).toBe("SUCCESS");
     expect(names(provider).filter((x) => x === DOC_TOOLS[0])).toHaveLength(2);
+  });
+
+  it("IncompleteResponseError diz qual campo faltou e guarda um trecho da resposta", async () => {
+    const provider = new MockProvider((call) => (call.tool!.name === DOC_TOOLS[0] ? '{"x":1}' : validFor(call)));
+    const attempts: { attempt: number; willRetry: boolean; error: unknown }[] = [];
+    const state = await runPipeline(newState(), { ...fastOpts(provider), onError: (i) => attempts.push(i) });
+    expect(state.errors.expandedPrompt).toMatch(/campo ".+" vazio ou ausente/);
+    expect(attempts.map((a) => [a.attempt, a.willRetry])).toEqual([[1, true], [2, true], [3, false]]);
+    expect((attempts[0]!.error as IncompleteResponseError).snippet).toBe('{"x":1}');
+  });
+
+  it("JSON de épicos sem a lista gera erro claro, não TypeError", async () => {
+    const provider = new MockProvider((call) => (call.tool!.name === "create_epics" ? '{"outra":[]}' : validFor(call)));
+    const state = await runPipeline(newState(), fastOpts(provider));
+    expect(state.errors.epics).toMatch(/campo "epics" ausente/);
+  });
+
+  it("apaga erro velho de passo que já está em SUCCESS", async () => {
+    const state = await runPipeline(newState(), fastOpts(new MockProvider()));
+    state.errors.requirementDocument = "erro antigo";
+    state.errors[`bdd:${state.epics[0]!.id}`] = "erro antigo";
+    await runPipeline(state, fastOpts(new MockProvider()));
+    expect(state.errors).toEqual({});
+  });
+
+  it("onError que lança não derruba o pipeline", async () => {
+    const provider = new MockProvider((call) => (call.tool!.name === DOC_TOOLS[0] ? "  " : validFor(call)));
+    const state = await runPipeline(newState(), {
+      ...fastOpts(provider),
+      onError: () => {
+        throw new Error("callback ruim");
+      },
+    });
+    expect(state.status.expandedPrompt).toBe("FAILURE");
   });
 
   it("resposta vazia conta como falha", async () => {

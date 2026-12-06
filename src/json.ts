@@ -27,6 +27,27 @@ function parseJsonObject(raw: string): JsonRecord | null {
   return null;
 }
 
+function describeProblem(value: unknown, schema: Record<string, unknown> | undefined, path: string): string | null {
+  if (isLooseSchemaComplete(value, schema)) return null;
+  if (schema?.type === "object" && value && typeof value === "object" && !Array.isArray(value)) {
+    const properties = (schema.properties ?? {}) as Record<string, Record<string, unknown>>;
+    const required = Array.isArray(schema.required) ? (schema.required as unknown[]) : [];
+    for (const key of required) {
+      if (typeof key !== "string") continue;
+      const inner = describeProblem((value as JsonRecord)[key], properties[key], path ? `${path}.${key}` : key);
+      if (inner) return inner;
+    }
+  }
+  return `campo "${path || "(raiz)"}" vazio ou ausente`;
+}
+
+/** Diz por que o resultado de uma tool foi rejeitado; `null` se está aceitável. */
+export function describeToolResultProblem(raw: string, toolDefinition: FunctionDefinition): string | null {
+  const parsed = parseJsonObject(raw);
+  if (!parsed) return "JSON inválido";
+  return describeProblem(parsed, toolDefinition.parameters, "");
+}
+
 function isLooseSchemaComplete(value: unknown, schema: Record<string, unknown> | undefined): boolean {
   if (!schema || typeof schema !== "object") {
     if (typeof value === "string") return normalizeText(value).length >= 4;

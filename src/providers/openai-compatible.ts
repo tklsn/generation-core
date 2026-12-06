@@ -26,6 +26,8 @@ export interface OpenAICompatibleOptions {
   /** Para testes ou ambientes sem `fetch` global. */
   fetch?: typeof fetch;
   retryDelayMs?: number;
+  /** Timeout por chamada, em ms. Padrão: `LLM_TIMEOUT_MS` (10 min). */
+  timeoutMs?: number;
 }
 
 function stripThinking(text: string): string {
@@ -99,7 +101,7 @@ export class OpenAICompatibleProvider implements Provider {
   ): Promise<string> {
     if (!onChunk) {
       const response = await this.request(() =>
-        this.client.chat.completions.create(params, { timeout: LLM_TIMEOUT_MS }),
+        this.client.chat.completions.create(params, { timeout: this.options.timeoutMs ?? LLM_TIMEOUT_MS }),
       );
       return fromMessage(response.choices[0]?.message);
     }
@@ -109,7 +111,7 @@ export class OpenAICompatibleProvider implements Provider {
       async () => {
         const stream = await this.client.chat.completions.create(
           { ...params, stream: true },
-          { timeout: LLM_TIMEOUT_MS },
+          { timeout: this.options.timeoutMs ?? LLM_TIMEOUT_MS },
         );
         let accumulated = "";
         for await (const chunk of stream) {
