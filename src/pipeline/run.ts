@@ -1,5 +1,5 @@
 import { EmptyResponseError, IncompleteResponseError, MissingModelError } from "../errors.js";
-import { isStructuredToolResultAcceptable } from "../json.js";
+import { describeToolResultProblem } from "../json.js";
 import { epicFinalTool, getPrompt, getToolDefinition, userStoriesFinalTool } from "../prompts/index.js";
 import type { Provider } from "../provider.js";
 import type {
@@ -35,6 +35,20 @@ export interface PipelineOptions {
   onProgress?: (kind: ArtifactKind, partial: string, epicId?: string) => void;
   /** Chamado a cada mudança do estado (status, artefato novo). Use para persistir. */
   onChange?: (state: PipelineState) => void;
+  /** Chamado a cada tentativa que falha (inclusive as que serão repetidas), com o erro original e a stack. */
+  onError?: (info: AttemptError) => void;
+}
+
+export interface AttemptError {
+  /** Chave em `state.errors` (ex.: "requirementDocument", "bdd:<epicId>"). */
+  key: string;
+  /** Tentativa que falhou, a partir de 1. */
+  attempt: number;
+  /** Total de tentativas permitidas. */
+  attempts: number;
+  /** Haverá nova tentativa. */
+  willRetry: boolean;
+  error: unknown;
 }
 
 export interface CreateStateInput {
@@ -68,6 +82,28 @@ function langInstruction(language: string): string {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** Lê `campo` (lista) de um JSON de tool; erro claro, com trecho da resposta, se não der. */
+function parseList<T>(raw: string, field: string): T[] {
+  let value: unknown;
+  try {
+    value = (JSON.parse(raw) as Record<string, unknown> | null)?.[field];
+  } catch {
+    throw new IncompleteResponseError("JSON inválido", raw);
+  }
+  if (!Array.isArray(value)) throw new IncompleteResponseError(`campo "${field}" ausente ou não é lista`, raw);
+  return value as T[];
+}
+
+/** Erro de um passo que já está em SUCCESS é resíduo: o pipeline pula o passo e não o apagaria. */
+function pruneStaleErrors(state: PipelineState) {
+  for (const key of Object.keys(state.errors)) {
+    const [kind, epicId] = key.split(":");
+    const epic = epicId ? state.epics.find((e) => e.id === epicId) : undefined;
+    const done = epicId ? epic?.status[kind as "bdd" | "userStories"] === "SUCCESS" : (state.status as Record<string, string | undefined>)[key] === "SUCCESS";
+    if (done) delete state.errors[key];
+  }
+}
 
 interface Ctx {
   state: PipelineState;
@@ -121,6 +157,11 @@ async function withRetries(
       return true;
     } catch (error) {
       ctx.state.errors[errorKey] = messageOf(error);
+      try {
+        ctx.opts.onError?.({ key: errorKey, attempt: attempt + 1, attempts: max + 1, willRetry: attempt < max, error });
+      } catch {
+        // um callback de diagnóstico nunca derruba o pipeline
+      }
       if (attempt === max) {
         setStatus("FAILURE");
         changed();
@@ -153,7 +194,8 @@ async function runDocuments(ctx: Ctx): Promise<boolean> {
         const result = await generate(ctx, step.promptRef, context, tool, (partial) =>
           ctx.opts.onProgress?.(step.kind, partial),
         );
-        if (!isStructuredToolResultAcceptable(result, tool)) throw new IncompleteResponseError();
+        const problem = describeToolResultProblem(result, tool);
+        if (problem) throw new IncompleteResponseError(problem, result);
         state.documents[step.kind] = result;
       },
     );
@@ -176,7 +218,7 @@ async function runEpics(ctx: Ctx): Promise<void> {
       const result = await generate(ctx, EPICS_STEP.promptRef, context, epicFinalTool, (p) =>
         ctx.opts.onProgress?.("epics", p),
       );
-      const parsed: { name: string; description: string; features?: string[] }[] = JSON.parse(result).epics;
+      const parsed: { name: string; description: string; features?: string[] }[] = parseList(result, "epics");
       state.epics = parsed.map<Epic>((e) => ({
         id: crypto.randomUUID(),
         name: e.name,
@@ -209,7 +251,7 @@ async function runEpicArtifact(ctx: Ctx, kind: "bdd" | "userStories"): Promise<v
         if (kind === "bdd") {
           epic.bdd = result;
         } else {
-          const stories: Omit<UserStory, "id">[] = JSON.parse(result).user_stories;
+          const stories: Omit<UserStory, "id">[] = parseList(result, "user_stories");
           epic.userStories = stories.map((s) => ({ ...s, id: crypto.randomUUID() }));
         }
       },
@@ -227,6 +269,7 @@ export async function runPipeline(state: PipelineState, opts: PipelineOptions): 
   const model = opts.model ?? state.model;
   if (!model) throw new MissingModelError();
   const ctx: Ctx = { state, opts, model, mode: opts.contextMode ?? "accumulated" };
+  pruneStaleErrors(state);
 
   if (!(await runDocuments(ctx))) return state;
   await runEpics(ctx);

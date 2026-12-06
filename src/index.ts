@@ -9,7 +9,7 @@ export { getPrompt, getToolDefinition, listPromptKeys, PROMPTS_VERSION } from ".
 export { DOCUMENT_KINDS, DOCUMENT_STEPS } from "./pipeline/steps.js";
 export type { ContextMode } from "./pipeline/steps.js";
 export { createState, retryArtifact, runPipeline } from "./pipeline/run.js";
-export type { CreateStateInput, PipelineOptions } from "./pipeline/run.js";
-export { isStructuredToolResultAcceptable, parsePartialJson } from "./json.js";
+export type { AttemptError, CreateStateInput, PipelineOptions } from "./pipeline/run.js";
+export { describeToolResultProblem, isStructuredToolResultAcceptable, parsePartialJson } from "./json.js";
 export * from "./export/index.js";
 export { artifactToMarkdown, FIELD_LABELS } from "./markdown.js";
