@@ -13,7 +13,7 @@ O pacote **não** acessa banco, IndexedDB, Electron nem DOM. Ele recebe um prove
 - **Estado** (`PipelineState`): um objeto simples com os documentos, os épicos (com histórias e BDD), o status de cada artefato e o último erro. O pacote o altera no lugar e chama `onChange(state)` a cada mudança. É onde você persiste.
 - **`runPipeline(state, opts)`** roda ou continua: pula o que está em `SUCCESS` e tenta de novo o que falhou. Cada artefato tem 1 + 2 tentativas. Se um documento falhar, o pipeline para (`status = FAILURE`, motivo em `state.errors`). Falha de artefato **não lança**; só erro de uso (ex.: sem modelo).
 - **`retryArtifact(state, opts, kind, epicId?)`** refaz um artefato reaproveitando o que veio antes. Refazer um documento apaga os seguintes e os épicos; `userStories` e `bdd` refazem só aquele artefato (num épico ou em todos). Passe outro `provider` para trocar de provedor.
-- **Saída estruturada**: todos os passos pedem JSON por function calling (APIs externas) ou `json_schema` (Ollama e LM Studio). Os documentos ficam guardados como o JSON em texto devolvido pelo modelo.
+- **Saída estruturada**: todos os passos pedem JSON por `structured_outputs` (OpenAI: `response_format` json_schema estrito; recusa e corte por tokens viram `ModelRefusalError` e `ResponseTruncatedError`), function calling sem chamadas em paralelo (Anthropic, OpenRouter) ou `json_schema` (Ollama e LM Studio). Os documentos ficam guardados como o JSON em texto devolvido pelo modelo.
 
 ```ts
 import { createProvider, createState, runPipeline, retryArtifact, exportProject, importProject } from "@tklsn/generation-core";

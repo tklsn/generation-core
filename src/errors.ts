@@ -42,3 +42,17 @@ export class IncompleteResponseError extends Error {
     this.snippet = raw?.slice(0, 500);
   }
 }
+
+export class ResponseTruncatedError extends Error {
+  constructor() {
+    super("Resposta cortada pelo limite de tokens de saída do modelo — o JSON ficou incompleto.");
+    this.name = "ResponseTruncatedError";
+  }
+}
+
+export class ModelRefusalError extends Error {
+  constructor(readonly refusal: string) {
+    super(`O modelo recusou responder: ${refusal}`);
+    this.name = "ModelRefusalError";
+  }
+}

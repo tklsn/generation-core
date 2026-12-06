@@ -1,4 +1,5 @@
 export * from "./errors.js";
+export { stripNulls, toStrictSchema } from "./schema.js";
 export * from "./types.js";
 export type { Provider } from "./provider.js";
 export { createProvider, OpenAICompatibleProvider, PROVIDER_URLS } from "./providers/index.js";
