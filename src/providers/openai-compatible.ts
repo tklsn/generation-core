@@ -4,7 +4,9 @@ import type {
   ChatCompletionCreateParamsNonStreaming,
   ChatCompletionMessage,
 } from "openai/resources/chat/completions";
+import { ModelRefusalError, ResponseTruncatedError } from "../errors.js";
 import type { Provider } from "../provider.js";
+import { stripNulls, toStrictSchema } from "../schema.js";
 import type { ChatMessage, FunctionDefinition } from "../types.js";
 
 // Cobre o load JIT do modelo (LM Studio) + geração de modelos de raciocínio.
@@ -13,9 +15,11 @@ const RETRY_DELAY_MS = 2000;
 
 /**
  * - "json_schema": resposta restrita pelo schema (LM Studio, Ollama).
+ * - "structured_outputs": `response_format` json_schema estrito de uma API externa (OpenAI e compatíveis):
+ *   o schema é ajustado ao modo estrito, recusa e corte por tokens viram erro claro.
  * - "tools": function calling com tool_choice obrigatório (APIs externas).
  */
-export type StructuredMode = "json_schema" | "tools";
+export type StructuredMode = "json_schema" | "structured_outputs" | "tools";
 
 export interface OpenAICompatibleOptions {
   baseURL: string;
@@ -60,6 +64,12 @@ function isTransient(error: unknown): boolean {
   return false;
 }
 
+/** Em saída estruturada, recusa e corte por tokens são erros próprios (senão viram "JSON inválido"). */
+function assertComplete(finish: string | null | undefined, refusal: string | null | undefined) {
+  if (refusal) throw new ModelRefusalError(refusal);
+  if (finish === "length") throw new ResponseTruncatedError();
+}
+
 export class OpenAICompatibleProvider implements Provider {
   private readonly client: OpenAI;
   private readonly retryDelayMs: number;
@@ -98,12 +108,15 @@ export class OpenAICompatibleProvider implements Provider {
     fromMessage: (message: ChatCompletionMessage | undefined) => string,
     fromDelta: (delta: Delta) => string,
     onChunk?: (accumulated: string) => void,
+    structured = false,
   ): Promise<string> {
     if (!onChunk) {
       const response = await this.request(() =>
         this.client.chat.completions.create(params, { timeout: this.options.timeoutMs ?? LLM_TIMEOUT_MS }),
       );
-      return fromMessage(response.choices[0]?.message);
+      const choice = response.choices[0];
+      if (structured) assertComplete(choice?.finish_reason, choice?.message?.refusal);
+      return fromMessage(choice?.message);
     }
 
     let started = false;
@@ -114,13 +127,18 @@ export class OpenAICompatibleProvider implements Provider {
           { timeout: this.options.timeoutMs ?? LLM_TIMEOUT_MS },
         );
         let accumulated = "";
+        let finish: string | null | undefined;
+        let refusal = "";
         for await (const chunk of stream) {
+          finish = chunk.choices[0]?.finish_reason ?? finish;
+          refusal += chunk.choices[0]?.delta?.refusal ?? "";
           const piece = fromDelta(chunk.choices[0]?.delta ?? {});
           if (!piece) continue;
           started = true;
           accumulated += piece;
           onChunk(visibleText(accumulated));
         }
+        if (structured) assertComplete(finish, refusal);
         return accumulated;
       },
       () => !started,
@@ -165,11 +183,31 @@ export class OpenAICompatibleProvider implements Provider {
       return stripThinking(raw);
     }
 
+    if (this.options.structuredMode === "structured_outputs") {
+      const raw = await this.complete(
+        {
+          ...base,
+          response_format: {
+            type: "json_schema",
+            json_schema: { name: tool.name, schema: toStrictSchema(tool), strict: true },
+          },
+        },
+        (m) => m?.content ?? "",
+        (d) => d.content ?? "",
+        onChunk,
+        true,
+      );
+      // Campos opcionais voltam como null no modo estrito; o pacote espera "ausente".
+      return JSON.stringify(stripNulls(JSON.parse(stripThinking(raw))));
+    }
+
     return this.complete(
       {
         ...base,
         tools: [{ type: "function", function: tool as OpenAI.FunctionDefinition }],
         tool_choice: "required",
+        // Sem chamadas em paralelo: o modelo dividia o objeto em duas chamadas e os argumentos chegavam concatenados.
+        parallel_tool_calls: false,
       },
       (m) => {
         const call = m?.tool_calls?.[0];

@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { createProvider, getToolDefinition, PROVIDER_URLS, type ProviderName } from "../src/index.js";
+import {
+  createProvider,
+  getToolDefinition,
+  ModelRefusalError,
+  PROVIDER_URLS,
+  ResponseTruncatedError,
+  type ProviderName,
+} from "../src/index.js";
 
 const TOOL = getToolDefinition("sofia:starter:expand-prompt")!;
 const MESSAGES = [{ role: "system" as const, content: "sistema" }];
@@ -35,8 +42,8 @@ const toolCall = (args: string) => ({
 });
 
 describe("adaptadores de provedor (fetch simulado, sem rede)", () => {
-  it.each<ProviderName>(["openai", "anthropic", "openrouter"])(
-    "%s: function calling obrigatório, URL e chave corretas",
+  it.each<ProviderName>(["anthropic", "openrouter"])(
+    "%s: URL e chave corretas",
     async (name) => {
       const seen: Seen[] = [];
       const provider = createProvider({ provider: name, apiKey: "chave-de-teste", fetch: fakeFetch(toolCall('{"ok":1}'), seen) });
@@ -48,14 +55,49 @@ describe("adaptadores de provedor (fetch simulado, sem rede)", () => {
       expect(req.url).toBe(`${PROVIDER_URLS[name]}chat/completions`);
       expect(req.headers.get("authorization")).toBe("Bearer chave-de-teste");
       expect(req.body.tool_choice).toBe("required");
+      expect(req.body.parallel_tool_calls).toBe(false);
       expect(req.body.tools[0].function.name).toBe(TOOL.name);
       expect(req.body.response_format).toBeUndefined();
-      // o modelo "openai/..." só é normalizado no OpenAI
-      expect(req.body.model).toBe(name === "openai" ? "gpt-x" : "openai/gpt-x");
+      expect(req.body.model).toBe("openai/gpt-x");
       // acrescenta a mensagem `user` que alguns templates exigem
       expect(req.body.messages.at(-1).role).toBe("user");
     },
   );
+
+  it("openai: structured outputs estrito, sem tools, sem null nos opcionais", async () => {
+    const seen: Seen[] = [];
+    const provider = createProvider({
+      provider: "openai",
+      apiKey: "k",
+      fetch: fakeFetch({ content: '{"a":1,"b":null,"c":{"d":null,"e":2}}' }, seen),
+    });
+
+    const out = await provider.chatWithTool(MESSAGES, "openai/gpt-x", TOOL);
+
+    expect(JSON.parse(out)).toEqual({ a: 1, c: { e: 2 } });
+    const req = seen[0]!;
+    expect(req.body.model).toBe("gpt-x");
+    expect(req.body.tools).toBeUndefined();
+    expect(req.body.response_format.type).toBe("json_schema");
+    const { schema, strict, name } = req.body.response_format.json_schema;
+    expect([strict, name]).toEqual([true, TOOL.name]);
+    expect(schema.additionalProperties).toBe(false);
+    expect(schema.required).toEqual(Object.keys(schema.properties));
+    expect(JSON.stringify(schema)).not.toMatch(/minItems/);
+  });
+
+  it("openai: recusa e corte por tokens viram erros próprios", async () => {
+    const mk = (message: object, finish: string) => {
+      const f = (async () =>
+        new Response(
+          JSON.stringify({ choices: [{ index: 0, finish_reason: finish, message: { role: "assistant", ...message } }] }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        )) as typeof fetch;
+      return createProvider({ provider: "openai", apiKey: "k", fetch: f });
+    };
+    await expect(mk({ content: null, refusal: "não posso" }, "stop").chatWithTool(MESSAGES, "m", TOOL)).rejects.toThrow(ModelRefusalError);
+    await expect(mk({ content: '{"a":' }, "length").chatWithTool(MESSAGES, "m", TOOL)).rejects.toThrow(ResponseTruncatedError);
+  });
 
   it("anthropic envia anthropic-version e openrouter envia os cabeçalhos de identificação", async () => {
     const a: Seen[] = [];
@@ -121,6 +163,20 @@ describe("adaptadores de provedor (fetch simulado, sem rede)", () => {
     expect(calls400).toBe(1);
   });
 
+  it("openai: streaming de structured outputs acumula o conteúdo", async () => {
+    const sse = [{ choices: [{ delta: { content: '{"a":' } }] }, { choices: [{ delta: { content: "1}" }, finish_reason: "stop" }] }]
+      .map((c) => `data: ${JSON.stringify({ id: "x", object: "chat.completion.chunk", created: 0, model: "m", ...c })}\n\n`)
+      .join("") + "data: [DONE]\n\n";
+    const f = (async () =>
+      new Response(sse, { status: 200, headers: { "content-type": "text/event-stream" } })) as typeof fetch;
+    const partials: string[] = [];
+    const out = await createProvider({ provider: "openai", apiKey: "k", fetch: f }).chatWithTool(MESSAGES, "m", TOOL, (p) =>
+      partials.push(p),
+    );
+    expect(out).toBe('{"a":1}');
+    expect(partials.at(-1)).toBe('{"a":1}');
+  });
+
   it("streaming: acumula os pedaços e entrega o texto parcial", async () => {
     const sse = [
       { choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '{"a":' } }] } }] },
@@ -132,7 +188,7 @@ describe("adaptadores de provedor (fetch simulado, sem rede)", () => {
       new Response(sse, { status: 200, headers: { "content-type": "text/event-stream" } })) as typeof fetch;
 
     const partials: string[] = [];
-    const out = await createProvider({ provider: "openai", apiKey: "k", fetch: f }).chatWithTool(
+    const out = await createProvider({ provider: "anthropic", apiKey: "k", fetch: f }).chatWithTool(
       MESSAGES,
       "m",
       TOOL,

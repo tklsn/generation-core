@@ -32,7 +32,7 @@ export function createProvider(opts: CreateProviderOptions): Provider {
       return new OpenAICompatibleProvider({
         ...common,
         apiKey: apiKey ?? "",
-        structuredMode: "tools",
+        structuredMode: "structured_outputs",
         normalizeModel: (m) => m.replace("openai/", ""),
       });
     case "anthropic":
