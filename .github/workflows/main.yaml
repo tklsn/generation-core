@@ -8,10 +8,12 @@ jobs:
   ci:
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write # o bump é commitado e tagueado de volta na main
       packages: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # o changelogen lê o histórico e as tags
       - run: corepack enable
       - uses: actions/setup-node@v4
         with:
@@ -19,6 +21,20 @@ jobs:
           registry-url: https://npm.pkg.github.com/
           scope: "@tklsn"
       - run: npm install
+      # Se a versão do package.json já foi publicada, sobe a versão pelos commits (changelogen).
+      # Se ainda não foi (bump manual), publica como está. O push do bot não dispara o workflow de novo.
+      - name: Bump
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if npm view "@tklsn/generation-core@$version" version >/dev/null 2>&1; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            npx changelogen --release --no-github --hideAuthorEmail
+          fi
       - run: npm run release
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # Só depois de publicar: assim uma falha não deixa um bump órfão na main.
+      - run: git push --follow-tags
