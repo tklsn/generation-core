@@ -1,6 +1,18 @@
 # Changelog
 
 
+## v0.1.5
+
+[compare changes](https://github.com/tklsn/generation-core/compare/v0.1.4...v0.1.5)
+
+### 🏡 Chore
+
+- Install and run lint and formatter ([cee7d96](https://github.com/tklsn/generation-core/commit/cee7d96))
+
+### ❤️ Contributors
+
+- Sidney Alex
+
 ## v0.1.4
 
 
