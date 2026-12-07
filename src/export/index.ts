@@ -123,7 +123,15 @@ export function importProject(json: unknown, opts: ImportOptions = {}): Pipeline
     features: e.features,
     ...(e.bdd !== undefined ? { bdd: e.bdd } : {}),
     status: e.status,
-    userStories: e.userStories.map((s) => stripUndefined({ ...ids(s), title: s.title, description: s.description, acceptanceCriteria: s.acceptanceCriteria, subtasks: s.subtasks })),
+    userStories: e.userStories.map((s) =>
+      stripUndefined({
+        ...ids(s),
+        title: s.title,
+        description: s.description,
+        acceptanceCriteria: s.acceptanceCriteria,
+        subtasks: s.subtasks,
+      }),
+    ),
   }));
 
   return stripUndefined({

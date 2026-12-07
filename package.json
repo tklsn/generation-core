@@ -29,10 +29,12 @@
   },
   "scripts": {
     "build": "unbuild",
-    "lint": "tsc --noEmit",
+    "lint": "oxlint && tsc --noEmit",
+    "fmt": "oxfmt",
+    "fmt:check": "oxfmt --check",
     "test": "vitest run",
     "test:watch": "vitest",
-    "release": "npm run lint && npm run test && npm run build && npm publish",
+    "release": "npm run fmt:check && npm run lint && npm run test && npm run build && npm publish",
     "bump": "changelogen --bump",
     "changelog": "changelogen --release --no-tag --no-github --hideAuthorEmail"
   },
@@ -43,6 +45,8 @@
   "devDependencies": {
     "@types/node": "^26.6.6",
     "changelogen": "^0.6.2",
+    "oxfmt": "^0.81.0",
+    "oxlint": "^1.96.0",
     "typescript": "^5.9.3",
     "unbuild": "^3.6.1",
     "vitest": "^5.1.0"

@@ -43,11 +43,7 @@ export function getToolDefinition(key: string): FunctionDefinition | undefined {
 }
 
 /** Monta o texto do prompt (todos os prompts do pipeline têm tool: o `loop` vira parte do header). */
-export function getPrompt(
-  key: string,
-  params: Record<string, string>,
-  locale: PromptLocale = "pt-BR",
-): string {
+export function getPrompt(key: string, params: Record<string, string>, locale: PromptLocale = "pt-BR"): string {
   const entries = registry[locale];
   if (!entries) throw new PromptLocaleNotAvailableError(key, locale);
   const entry = entries[key];

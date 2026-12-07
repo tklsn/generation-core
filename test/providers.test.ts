@@ -42,27 +42,28 @@ const toolCall = (args: string) => ({
 });
 
 describe("adaptadores de provedor (fetch simulado, sem rede)", () => {
-  it.each<ProviderName>(["anthropic", "openrouter"])(
-    "%s: URL e chave corretas",
-    async (name) => {
-      const seen: Seen[] = [];
-      const provider = createProvider({ provider: name, apiKey: "chave-de-teste", fetch: fakeFetch(toolCall('{"ok":1}'), seen) });
+  it.each<ProviderName>(["anthropic", "openrouter"])("%s: URL e chave corretas", async (name) => {
+    const seen: Seen[] = [];
+    const provider = createProvider({
+      provider: name,
+      apiKey: "chave-de-teste",
+      fetch: fakeFetch(toolCall('{"ok":1}'), seen),
+    });
 
-      const out = await provider.chatWithTool(MESSAGES, "openai/gpt-x", TOOL);
+    const out = await provider.chatWithTool(MESSAGES, "openai/gpt-x", TOOL);
 
-      expect(out).toBe('{"ok":1}');
-      const req = seen[0]!;
-      expect(req.url).toBe(`${PROVIDER_URLS[name]}chat/completions`);
-      expect(req.headers.get("authorization")).toBe("Bearer chave-de-teste");
-      expect(req.body.tool_choice).toBe("required");
-      expect(req.body.parallel_tool_calls).toBe(false);
-      expect(req.body.tools[0].function.name).toBe(TOOL.name);
-      expect(req.body.response_format).toBeUndefined();
-      expect(req.body.model).toBe("openai/gpt-x");
-      // acrescenta a mensagem `user` que alguns templates exigem
-      expect(req.body.messages.at(-1).role).toBe("user");
-    },
-  );
+    expect(out).toBe('{"ok":1}');
+    const req = seen[0]!;
+    expect(req.url).toBe(`${PROVIDER_URLS[name]}chat/completions`);
+    expect(req.headers.get("authorization")).toBe("Bearer chave-de-teste");
+    expect(req.body.tool_choice).toBe("required");
+    expect(req.body.parallel_tool_calls).toBe(false);
+    expect(req.body.tools[0].function.name).toBe(TOOL.name);
+    expect(req.body.response_format).toBeUndefined();
+    expect(req.body.model).toBe("openai/gpt-x");
+    // acrescenta a mensagem `user` que alguns templates exigem
+    expect(req.body.messages.at(-1).role).toBe("user");
+  });
 
   it("openai: structured outputs estrito, sem tools, sem null nos opcionais", async () => {
     const seen: Seen[] = [];
@@ -90,22 +91,36 @@ describe("adaptadores de provedor (fetch simulado, sem rede)", () => {
     const mk = (message: object, finish: string) => {
       const f = (async () =>
         new Response(
-          JSON.stringify({ choices: [{ index: 0, finish_reason: finish, message: { role: "assistant", ...message } }] }),
+          JSON.stringify({
+            choices: [{ index: 0, finish_reason: finish, message: { role: "assistant", ...message } }],
+          }),
           { status: 200, headers: { "content-type": "application/json" } },
         )) as typeof fetch;
       return createProvider({ provider: "openai", apiKey: "k", fetch: f });
     };
-    await expect(mk({ content: null, refusal: "não posso" }, "stop").chatWithTool(MESSAGES, "m", TOOL)).rejects.toThrow(ModelRefusalError);
-    await expect(mk({ content: '{"a":' }, "length").chatWithTool(MESSAGES, "m", TOOL)).rejects.toThrow(ResponseTruncatedError);
+    await expect(mk({ content: null, refusal: "não posso" }, "stop").chatWithTool(MESSAGES, "m", TOOL)).rejects.toThrow(
+      ModelRefusalError,
+    );
+    await expect(mk({ content: '{"a":' }, "length").chatWithTool(MESSAGES, "m", TOOL)).rejects.toThrow(
+      ResponseTruncatedError,
+    );
   });
 
   it("anthropic envia anthropic-version e openrouter envia os cabeçalhos de identificação", async () => {
     const a: Seen[] = [];
-    await createProvider({ provider: "anthropic", apiKey: "k", fetch: fakeFetch(toolCall("{}"), a) }).chatWithTool(MESSAGES, "m", TOOL);
+    await createProvider({ provider: "anthropic", apiKey: "k", fetch: fakeFetch(toolCall("{}"), a) }).chatWithTool(
+      MESSAGES,
+      "m",
+      TOOL,
+    );
     expect(a[0]!.headers.get("anthropic-version")).toBe("2023-06-01");
 
     const o: Seen[] = [];
-    await createProvider({ provider: "openrouter", apiKey: "k", fetch: fakeFetch(toolCall("{}"), o) }).chatWithTool(MESSAGES, "m", TOOL);
+    await createProvider({ provider: "openrouter", apiKey: "k", fetch: fakeFetch(toolCall("{}"), o) }).chatWithTool(
+      MESSAGES,
+      "m",
+      TOOL,
+    );
     expect(o[0]!.headers.get("x-title")).toBe("Deck");
   });
 
@@ -135,7 +150,10 @@ describe("adaptadores de provedor (fetch simulado, sem rede)", () => {
 
   it("chat simples remove <think> da resposta", async () => {
     const seen: Seen[] = [];
-    const provider = createProvider({ provider: "ollama", fetch: fakeFetch({ content: "<think>raciocínio</think>resposta" }, seen) });
+    const provider = createProvider({
+      provider: "ollama",
+      fetch: fakeFetch({ content: "<think>raciocínio</think>resposta" }, seen),
+    });
     expect(await provider.chat(MESSAGES, "m")).toBe("resposta");
   });
 
@@ -157,33 +175,52 @@ describe("adaptadores de provedor (fetch simulado, sem rede)", () => {
     let calls400 = 0;
     const bad = (async () => {
       calls400++;
-      return new Response('{"error":{"message":"inválido"}}', { status: 400, headers: { "content-type": "application/json" } });
+      return new Response('{"error":{"message":"inválido"}}', {
+        status: 400,
+        headers: { "content-type": "application/json" },
+      });
     }) as typeof fetch;
-    await expect(createProvider({ provider: "ollama", fetch: bad, retryDelayMs: 0 }).chat(MESSAGES, "m")).rejects.toThrow();
+    await expect(
+      createProvider({ provider: "ollama", fetch: bad, retryDelayMs: 0 }).chat(MESSAGES, "m"),
+    ).rejects.toThrow();
     expect(calls400).toBe(1);
   });
 
   it("openai: streaming de structured outputs acumula o conteúdo", async () => {
-    const sse = [{ choices: [{ delta: { content: '{"a":' } }] }, { choices: [{ delta: { content: "1}" }, finish_reason: "stop" }] }]
-      .map((c) => `data: ${JSON.stringify({ id: "x", object: "chat.completion.chunk", created: 0, model: "m", ...c })}\n\n`)
-      .join("") + "data: [DONE]\n\n";
+    const sse =
+      [
+        { choices: [{ delta: { content: '{"a":' } }] },
+        { choices: [{ delta: { content: "1}" }, finish_reason: "stop" }] },
+      ]
+        .map(
+          (c) =>
+            `data: ${JSON.stringify({ id: "x", object: "chat.completion.chunk", created: 0, model: "m", ...c })}\n\n`,
+        )
+        .join("") + "data: [DONE]\n\n";
     const f = (async () =>
       new Response(sse, { status: 200, headers: { "content-type": "text/event-stream" } })) as typeof fetch;
     const partials: string[] = [];
-    const out = await createProvider({ provider: "openai", apiKey: "k", fetch: f }).chatWithTool(MESSAGES, "m", TOOL, (p) =>
-      partials.push(p),
+    const out = await createProvider({ provider: "openai", apiKey: "k", fetch: f }).chatWithTool(
+      MESSAGES,
+      "m",
+      TOOL,
+      (p) => partials.push(p),
     );
     expect(out).toBe('{"a":1}');
     expect(partials.at(-1)).toBe('{"a":1}');
   });
 
   it("streaming: acumula os pedaços e entrega o texto parcial", async () => {
-    const sse = [
-      { choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '{"a":' } }] } }] },
-      { choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '"b"}' } }] } }] },
-    ]
-      .map((c) => `data: ${JSON.stringify({ id: "x", object: "chat.completion.chunk", created: 0, model: "m", ...c })}\n\n`)
-      .join("") + "data: [DONE]\n\n";
+    const sse =
+      [
+        { choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '{"a":' } }] } }] },
+        { choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '"b"}' } }] } }] },
+      ]
+        .map(
+          (c) =>
+            `data: ${JSON.stringify({ id: "x", object: "chat.completion.chunk", created: 0, model: "m", ...c })}\n\n`,
+        )
+        .join("") + "data: [DONE]\n\n";
     const f = (async () =>
       new Response(sse, { status: 200, headers: { "content-type": "text/event-stream" } })) as typeof fetch;
 

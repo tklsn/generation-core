@@ -64,9 +64,7 @@ function isLooseSchemaComplete(value: unknown, schema: Record<string, unknown> |
   if (type === "array") {
     if (!Array.isArray(value) || value.length === 0) return false;
     const itemSchema =
-      schema.items && typeof schema.items === "object"
-        ? (schema.items as Record<string, unknown>)
-        : undefined;
+      schema.items && typeof schema.items === "object" ? (schema.items as Record<string, unknown>) : undefined;
     return value.some((item) => isLooseSchemaComplete(item, itemSchema));
   }
 
@@ -86,10 +84,7 @@ function isLooseSchemaComplete(value: unknown, schema: Record<string, unknown> |
   return value !== null && value !== undefined;
 }
 
-export function isStructuredToolResultAcceptable(
-  raw: string,
-  toolDefinition: FunctionDefinition,
-): boolean {
+export function isStructuredToolResultAcceptable(raw: string, toolDefinition: FunctionDefinition): boolean {
   const parsed = parseJsonObject(raw);
   if (!parsed) return false;
   return isLooseSchemaComplete(parsed, toolDefinition.parameters);
@@ -154,7 +149,5 @@ export function parsePartialJson(raw: string): JsonRecord | null {
   }
 
   const parsed = candidates.find((c) => c !== undefined);
-  return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-    ? (parsed as JsonRecord)
-    : null;
+  return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as JsonRecord) : null;
 }

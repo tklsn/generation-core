@@ -5,11 +5,7 @@ import type { ChatMessage, FunctionDefinition } from "./types.js";
  * Troca de provedor = passar outra instância na próxima chamada do pipeline.
  */
 export interface Provider {
-  chat(
-    messages: ChatMessage[],
-    model: string,
-    onChunk?: (accumulated: string) => void,
-  ): Promise<string>;
+  chat(messages: ChatMessage[], model: string, onChunk?: (accumulated: string) => void): Promise<string>;
 
   /** Resposta estruturada: devolve o JSON (string) dos argumentos da tool. */
   chatWithTool(

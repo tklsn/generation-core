@@ -99,7 +99,6 @@ describe("modo de contexto (D4)", () => {
   });
 });
 
-
 describe("falha e retentativa", () => {
   /** Falha sempre que a tool pedida for `failOn`, enquanto `failing.on` for true. */
   function flaky(failOn: string) {
@@ -115,7 +114,11 @@ describe("falha e retentativa", () => {
     const { provider } = flaky(DOC_TOOLS[2]!); // plano
     const state = await runPipeline(newState(), fastOpts(provider));
 
-    expect(state.status).toMatchObject({ expandedPrompt: "SUCCESS", requirementDocument: "SUCCESS", projectPlan: "FAILURE" });
+    expect(state.status).toMatchObject({
+      expandedPrompt: "SUCCESS",
+      requirementDocument: "SUCCESS",
+      projectPlan: "FAILURE",
+    });
     expect(state.errors.projectPlan).toBe("boom");
     expect(state.documents.projectPlan).toBeUndefined(); // sem resultado parcial
     expect(state.documents.projectScope).toBeUndefined(); // não seguiu
@@ -220,7 +223,11 @@ describe("falha e retentativa", () => {
     const attempts: { attempt: number; willRetry: boolean; error: unknown }[] = [];
     const state = await runPipeline(newState(), { ...fastOpts(provider), onError: (i) => attempts.push(i) });
     expect(state.errors.expandedPrompt).toMatch(/campo ".+" vazio ou ausente/);
-    expect(attempts.map((a) => [a.attempt, a.willRetry])).toEqual([[1, true], [2, true], [3, false]]);
+    expect(attempts.map((a) => [a.attempt, a.willRetry])).toEqual([
+      [1, true],
+      [2, true],
+      [3, false],
+    ]);
     expect((attempts[0]!.error as IncompleteResponseError).snippet).toBe('{"x":1}');
   });
 
