@@ -12,7 +12,8 @@ function sources(dir: string): string[] {
 
 describe("independência do pacote", () => {
   it("o código fonte não importa Electron, Dexie, Prisma nem usa window/localStorage/indexedDB", () => {
-    const banned = /(from\s+["'](electron|dexie|@prisma\/[^"']*|vue)["'])|\bwindow\.|\blocalStorage\b|\bindexedDB\b|\bdocument\./;
+    const banned =
+      /(from\s+["'](electron|dexie|@prisma\/[^"']*|vue)["'])|\bwindow\.|\blocalStorage\b|\bindexedDB\b|\bdocument\./;
     for (const file of sources(join(import.meta.dirname, "../src"))) {
       expect(readFileSync(file, "utf8"), file).not.toMatch(banned);
     }

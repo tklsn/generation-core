@@ -2,7 +2,7 @@
 import type { FunctionDefinition } from "../../../types.js";
 
 export const PROMPT_TOOL_DEFINITIONS: Record<string, FunctionDefinition> = {
-    "sofia:starter:expand-prompt": {
+  "sofia:starter:expand-prompt": {
     name: "expand_project_description",
     description:
       "Expande e melhora uma descrição de projeto. Todos os campos são obrigatórios — preencha com profundidade máxima. Evite funcionalidades genéricas ('CRUD básico', 'tela de login') sem contexto específico do projeto.",
@@ -75,13 +75,11 @@ export const PROMPT_TOOL_DEFINITIONS: Record<string, FunctionDefinition> = {
             properties: {
               id: {
                 type: "string",
-                description:
-                  "Identificador único no formato US-N (ex: US-1, US-2).",
+                description: "Identificador único no formato US-N (ex: US-1, US-2).",
               },
               title: {
                 type: "string",
-                description:
-                  "Título descritivo que resume a intenção da história.",
+                description: "Título descritivo que resume a intenção da história.",
               },
               as_user: {
                 type: "string",
@@ -90,8 +88,7 @@ export const PROMPT_TOOL_DEFINITIONS: Record<string, FunctionDefinition> = {
               },
               want: {
                 type: "string",
-                description:
-                  "Ação ou funcionalidade desejada — descrita de forma concreta e sem ambiguidade.",
+                description: "Ação ou funcionalidade desejada — descrita de forma concreta e sem ambiguidade.",
               },
               so_that: {
                 type: "string",
@@ -151,8 +148,7 @@ export const PROMPT_TOOL_DEFINITIONS: Record<string, FunctionDefinition> = {
             properties: {
               title: {
                 type: "string",
-                description:
-                  "Título do épico — específico e representativo do módulo funcional.",
+                description: "Título do épico — específico e representativo do módulo funcional.",
               },
               description: {
                 type: "string",
@@ -181,8 +177,7 @@ export const PROMPT_TOOL_DEFINITIONS: Record<string, FunctionDefinition> = {
                         "Critérios de aceite específicos e verificáveis para esta tela. Cada critério deve ser testável independentemente.",
                       items: {
                         type: "string",
-                        description:
-                          "Critério de aceite objetivo e verificável.",
+                        description: "Critério de aceite objetivo e verificável.",
                       },
                     },
                   },
@@ -214,8 +209,7 @@ export const PROMPT_TOOL_DEFINITIONS: Record<string, FunctionDefinition> = {
             properties: {
               name: {
                 type: "string",
-                description:
-                  "Nome da feature — descreva o comportamento de negócio, não a implementação técnica.",
+                description: "Nome da feature — descreva o comportamento de negócio, não a implementação técnica.",
               },
               scenarios: {
                 type: "array",
@@ -226,8 +220,7 @@ export const PROMPT_TOOL_DEFINITIONS: Record<string, FunctionDefinition> = {
                   properties: {
                     title: {
                       type: "string",
-                      description:
-                        "Título do cenário — deve identificar claramente o comportamento testado.",
+                      description: "Título do cenário — deve identificar claramente o comportamento testado.",
                     },
                     given: {
                       type: "array",
@@ -240,8 +233,7 @@ export const PROMPT_TOOL_DEFINITIONS: Record<string, FunctionDefinition> = {
                     },
                     when: {
                       type: "array",
-                      description:
-                        "Ações executadas no cenário. Descreva cada ação de forma atômica e sequencial.",
+                      description: "Ações executadas no cenário. Descreva cada ação de forma atômica e sequencial.",
                       items: {
                         type: "string",
                         description: "Ação específica executada pelo ator.",
@@ -249,12 +241,10 @@ export const PROMPT_TOOL_DEFINITIONS: Record<string, FunctionDefinition> = {
                     },
                     then: {
                       type: "array",
-                      description:
-                        "Resultados esperados verificáveis. Cada item deve ser assertivo e mensurável.",
+                      description: "Resultados esperados verificáveis. Cada item deve ser assertivo e mensurável.",
                       items: {
                         type: "string",
-                        description:
-                          "Resultado esperado específico e verificável.",
+                        description: "Resultado esperado específico e verificável.",
                       },
                     },
                   },
@@ -279,8 +269,7 @@ export const PROMPT_TOOL_DEFINITIONS: Record<string, FunctionDefinition> = {
       properties: {
         section_title: {
           type: "string",
-          description:
-            "Título da seção de escopo — representativo do conteúdo gerado.",
+          description: "Título da seção de escopo — representativo do conteúdo gerado.",
         },
         content: {
           type: "string",
@@ -302,8 +291,7 @@ export const PROMPT_TOOL_DEFINITIONS: Record<string, FunctionDefinition> = {
             "Todos os itens explicitamente excluídos do escopo. Inclua tudo que possa ser assumido como incluído mas não está — previne mal-entendidos futuros.",
           items: {
             type: "string",
-            description:
-              "Item fora do escopo com justificativa brevemente integrada.",
+            description: "Item fora do escopo com justificativa brevemente integrada.",
           },
         },
         assumptions: {
@@ -312,18 +300,11 @@ export const PROMPT_TOOL_DEFINITIONS: Record<string, FunctionDefinition> = {
             "Todas as premissas, dependências externas e restrições do projeto. Inclua premissas técnicas, de negócio, de recursos e de prazo.",
           items: {
             type: "string",
-            description:
-              "Premissa ou restrição específica com impacto no projeto.",
+            description: "Premissa ou restrição específica com impacto no projeto.",
           },
         },
       },
-      required: [
-        "section_title",
-        "content",
-        "in_scope",
-        "out_of_scope",
-        "assumptions",
-      ],
+      required: ["section_title", "content", "in_scope", "out_of_scope", "assumptions"],
     },
   },
 
@@ -374,8 +355,7 @@ export const PROMPT_TOOL_DEFINITIONS: Record<string, FunctionDefinition> = {
             "Todas as decisões arquiteturais relevantes com justificativa. Inclua alternativas consideradas e motivo da escolha adotada.",
           items: {
             type: "string",
-            description:
-              "Decisão arquitetural com contexto, alternativas e justificativa.",
+            description: "Decisão arquitetural com contexto, alternativas e justificativa.",
           },
         },
       },
@@ -415,8 +395,7 @@ export const PROMPT_TOOL_DEFINITIONS: Record<string, FunctionDefinition> = {
             "Todas as entregas esperadas do projeto — artefatos, documentos, funcionalidades ou sistemas que serão produzidos.",
           items: {
             type: "string",
-            description:
-              "Entregável específico com critério de conclusão implícito ou explícito.",
+            description: "Entregável específico com critério de conclusão implícito ou explícito.",
           },
         },
         milestones: {
@@ -429,13 +408,7 @@ export const PROMPT_TOOL_DEFINITIONS: Record<string, FunctionDefinition> = {
           },
         },
       },
-      required: [
-        "section_title",
-        "content",
-        "tasks",
-        "deliverables",
-        "milestones",
-      ],
+      required: ["section_title", "content", "tasks", "deliverables", "milestones"],
     },
   },
 
@@ -459,8 +432,7 @@ export const PROMPT_TOOL_DEFINITIONS: Record<string, FunctionDefinition> = {
             properties: {
               id: {
                 type: "string",
-                description:
-                  "Identificador único no formato RF-N (ex: RF-1, RF-2).",
+                description: "Identificador único no formato RF-N (ex: RF-1, RF-2).",
               },
               description: {
                 type: "string",
@@ -485,8 +457,7 @@ export const PROMPT_TOOL_DEFINITIONS: Record<string, FunctionDefinition> = {
             properties: {
               id: {
                 type: "string",
-                description:
-                  "Identificador único no formato RNF-N (ex: RNF-1, RNF-2).",
+                description: "Identificador único no formato RNF-N (ex: RNF-1, RNF-2).",
               },
               description: {
                 type: "string",
@@ -503,11 +474,7 @@ export const PROMPT_TOOL_DEFINITIONS: Record<string, FunctionDefinition> = {
           },
         },
       },
-      required: [
-        "section_title",
-        "functional_requirements",
-        "non_functional_requirements",
-      ],
+      required: ["section_title", "functional_requirements", "non_functional_requirements"],
     },
   },
 };

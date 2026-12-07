@@ -1,0 +1,13 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "categories": {
+    "correctness": "error"
+  },
+  "overrides": [
+    {
+      // JSON Schema usa a chave `then` (if/then); não é um thenable.
+      "files": ["src/prompts/**"],
+      "rules": { "unicorn/no-thenable": "off" }
+    }
+  ]
+}

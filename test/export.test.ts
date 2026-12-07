@@ -23,7 +23,13 @@ async function fullProject(): Promise<PipelineState> {
         })
       : validFor(call),
   );
-  const state = createState({ title: "Meu app", prompt: "uma ideia", language: "en", provider: "openai", model: "gpt-x" });
+  const state = createState({
+    title: "Meu app",
+    prompt: "uma ideia",
+    language: "en",
+    provider: "openai",
+    model: "gpt-x",
+  });
   return runPipeline(state, fastOpts(provider));
 }
 
@@ -66,9 +72,7 @@ describe("exportar e reimportar", () => {
 
     // fora os ids, é o mesmo projeto
     const strip = (s: PipelineState) =>
-      JSON.parse(
-        JSON.stringify(s, (k, v) => (k === "id" || k === "originalId" ? undefined : v)),
-      );
+      JSON.parse(JSON.stringify(s, (k, v) => (k === "id" || k === "originalId" ? undefined : v)));
     expect(strip(back)).toEqual(strip(state));
   });
 

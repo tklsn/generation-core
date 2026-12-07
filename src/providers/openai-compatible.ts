@@ -145,11 +145,7 @@ export class OpenAICompatibleProvider implements Provider {
     );
   }
 
-  async chat(
-    messages: ChatMessage[],
-    model: string,
-    onChunk?: (accumulated: string) => void,
-  ): Promise<string> {
+  async chat(messages: ChatMessage[], model: string, onChunk?: (accumulated: string) => void): Promise<string> {
     const raw = await this.complete(
       { model: this.model(model), messages: ensureUserTurn(messages), temperature: 1 },
       (m) => m?.content ?? "",

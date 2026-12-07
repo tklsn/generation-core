@@ -12,14 +12,7 @@ import type {
   PipelineState,
   UserStory,
 } from "../types.js";
-import {
-  BDD_STEP,
-  type ContextMode,
-  DOCUMENT_KINDS,
-  DOCUMENT_STEPS,
-  EPICS_STEP,
-  USER_STORIES_STEP,
-} from "./steps.js";
+import { BDD_STEP, type ContextMode, DOCUMENT_KINDS, DOCUMENT_STEPS, EPICS_STEP, USER_STORIES_STEP } from "./steps.js";
 
 export interface PipelineOptions {
   provider: Provider;
@@ -100,7 +93,9 @@ function pruneStaleErrors(state: PipelineState) {
   for (const key of Object.keys(state.errors)) {
     const [kind, epicId] = key.split(":");
     const epic = epicId ? state.epics.find((e) => e.id === epicId) : undefined;
-    const done = epicId ? epic?.status[kind as "bdd" | "userStories"] === "SUCCESS" : (state.status as Record<string, string | undefined>)[key] === "SUCCESS";
+    const done = epicId
+      ? epic?.status[kind as "bdd" | "userStories"] === "SUCCESS"
+      : (state.status as Record<string, string | undefined>)[key] === "SUCCESS";
     if (done) delete state.errors[key];
   }
 }

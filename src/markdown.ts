@@ -49,7 +49,8 @@ export function artifactToMarkdown(content: string): string {
   if (typeof record.section_title === "string") lines.push(`### ${record.section_title}\n`);
 
   for (const [key, value] of Object.entries(record)) {
-    if (key === "section_title" || value === null || value === "" || (Array.isArray(value) && value.length === 0)) continue;
+    if (key === "section_title" || value === null || value === "" || (Array.isArray(value) && value.length === 0))
+      continue;
     lines.push(`\n**${FIELD_LABELS[key] ?? key.replace(/_/g, " ")}**\n`);
     if (typeof value === "string") {
       lines.push(value);
