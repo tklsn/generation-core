@@ -1,6 +1,18 @@
 # Changelog
 
 
+## v0.2.1
+
+[compare changes](https://github.com/tklsn/generation-core/compare/v0.2.0...v0.2.1)
+
+### 🩹 Fixes
+
+- **markdown:** Descrição do requisito vem depois do ID dele ([1f33bd9](https://github.com/tklsn/generation-core/commit/1f33bd9))
+
+### ❤️ Contributors
+
+- Sidney Alex
+
 ## v0.2.0
 
 [compare changes](https://github.com/tklsn/generation-core/compare/v0.1.5...v0.2.0)
