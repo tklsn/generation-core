@@ -29,8 +29,7 @@ describe("artifactToMarkdown", () => {
     );
     expect(md).toContain("##### Senha errada");
     expect(md).toContain("_Então_\n\n- T");
-    expect(md).toContain("_ID_: RF-1");
-    expect(md).toContain("_Prioridade_: alta");
+    expect(md).toContain("#### RF-1\n\nEntrar\n\n_Prioridade_: alta");
   });
 
   it("texto que não é objeto JSON volta igual", () => {
