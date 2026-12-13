@@ -1,18 +1,21 @@
 import { z } from "zod";
+import { AI_STATUSES, DOCUMENT_KIND_VALUES } from "../domain/generation/types.js";
+import {
+  BddSchema,
+  ExpandedPromptSchema,
+  ProjectArchitectureSchema,
+  ProjectPlanSchema,
+  ProjectScopeSchema,
+  RequirementDocumentSchema,
+} from "../domain/generation/schemas.js";
 
 /** Versão atual do formato de exportação. */
-export const CURRENT_SCHEMA_VERSION = 1;
-export const SUPPORTED_SCHEMA_VERSIONS = [1] as const;
+export const CURRENT_SCHEMA_VERSION = 2;
+export const SUPPORTED_SCHEMA_VERSIONS = [1, 2] as const;
 
-const AIStatus = z.enum(["PENDING", "SKIPPED", "DOING", "SUCCESS", "FAILURE"]);
+const AIStatus = z.enum(AI_STATUSES);
 
-const DocumentKind = z.enum([
-  "expandedPrompt",
-  "requirementDocument",
-  "projectPlan",
-  "projectScope",
-  "projectArchitecture",
-]);
+const DocumentKind = z.enum(DOCUMENT_KIND_VALUES);
 
 const UserStory = z
   .object({
@@ -78,3 +81,30 @@ export const ExportV1Schema = z
   .strict();
 
 export type ExportV1 = z.infer<typeof ExportV1Schema>;
+
+// ── v2: o conteúdo dos documentos e o BDD são objetos tipados (v1 guardava a string JSON do modelo) ──
+
+const artifact = <K extends string, C extends z.ZodType>(kind: K, content: C) =>
+  z.object({ kind: z.literal(kind), content, status: AIStatus }).strict();
+
+const ArtifactV2 = z.discriminatedUnion("kind", [
+  artifact("expandedPrompt", ExpandedPromptSchema),
+  artifact("requirementDocument", RequirementDocumentSchema),
+  artifact("projectPlan", ProjectPlanSchema),
+  artifact("projectScope", ProjectScopeSchema),
+  artifact("projectArchitecture", ProjectArchitectureSchema),
+]);
+
+const EpicV2 = Epic.extend({ bdd: BddSchema.optional() });
+
+/** Formato de exportação v2 (atual). Igual ao v1, com `content` e `bdd` como objetos tipados. */
+export const ExportV2Schema = ExportV1Schema.extend({
+  schemaVersion: z.literal(2),
+  generation: ExportV1Schema.shape.generation.extend({
+    usage: z.object({ inputTokens: z.number(), outputTokens: z.number() }).strict().optional(),
+  }),
+  artifacts: z.array(ArtifactV2),
+  epics: z.array(EpicV2),
+}).strict();
+
+export type ExportV2 = z.infer<typeof ExportV2Schema>;

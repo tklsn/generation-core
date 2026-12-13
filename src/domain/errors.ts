@@ -26,9 +26,19 @@ export class EmptyResponseError extends Error {
   }
 }
 
+/** Um campo inválido da resposta: `path` aponta onde (ex.: `["features", 0, "name"]`). */
+export interface OutputIssue {
+  path: (string | number)[];
+  message: string;
+}
+
 export class IncompleteResponseError extends Error {
   /** Trecho (até 500 caracteres) do que o modelo devolveu, para diagnóstico. */
   readonly snippet?: string;
+  /** Campos inválidos, quando a resposta era um JSON legível; permite refazer só esses campos. */
+  issues: OutputIssue[] = [];
+  /** O JSON que o modelo devolveu (parcial/inválido), para reaproveitar o que está certo. */
+  value?: unknown;
 
   constructor(
     /** O que faltou: "JSON inválido" ou o campo vazio/ausente. */

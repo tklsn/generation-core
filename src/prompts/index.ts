@@ -1,10 +1,10 @@
-import { PromptLocaleNotAvailableError, PromptNotFoundError } from "../errors.js";
-import type { FunctionDefinition, PromptLocale } from "../types.js";
+import { PromptLocaleNotAvailableError, PromptNotFoundError } from "../domain/errors.js";
+import type { FunctionDefinition, PromptLocale } from "../domain/generation/types.js";
 import { prompts as ptBR } from "./v1/pt-BR/prompts.js";
-import { PROMPT_TOOL_DEFINITIONS } from "./v1/pt-BR/tools.js";
+import { z } from "zod";
+import { OUTPUTS } from "../domain/generation/schemas.js";
 
 export const PROMPTS_VERSION = "v1";
-export { epicFinalTool, userStoriesFinalTool } from "./v1/pt-BR/tools.js";
 
 // v1: só pt-BR (D6). Para adicionar en-US: criar v1/en-US/ e registrar aqui.
 const registry: Partial<Record<PromptLocale, typeof ptBR>> = { "pt-BR": ptBR };
@@ -34,12 +34,17 @@ const DETAIL_INSTRUCTION =
   "Quanto mais informação relevante e específica, melhor. " +
   "Nao devolva objeto parcial, campos vazios, listas vazias ou apenas o titulo da secao.";
 
+// Perfil para modelos pequenos: regras curtas, sem pedir "profundidade máxima" (que gera enchimento e repetição).
 export function listPromptKeys(): string[] {
   return Object.keys(ptBR);
 }
 
+/** Tool (nome, descrição e JSON Schema) do passo, gerada do schema zod. */
 export function getToolDefinition(key: string): FunctionDefinition | undefined {
-  return PROMPT_TOOL_DEFINITIONS[key];
+  const output = (OUTPUTS as Record<string, { name: string; description: string; schema: z.ZodType }>)[key];
+  if (!output) return undefined;
+  const { $schema: _, ...parameters } = z.toJSONSchema(output.schema) as Record<string, unknown>;
+  return { name: output.name, ...(output.description ? { description: output.description } : {}), parameters };
 }
 
 /** Monta o texto do prompt (todos os prompts do pipeline têm tool: o `loop` vira parte do header). */

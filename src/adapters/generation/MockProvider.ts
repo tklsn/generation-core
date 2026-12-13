@@ -1,5 +1,7 @@
-import type { Provider } from "../provider.js";
-import type { ChatMessage, FunctionDefinition } from "../types.js";
+import type { z } from "zod";
+import type { Provider } from "../../ports/generation/Provider.js";
+import { parseStructured, type StructuredOptions, toolFor } from "../../ports/generation/structured.js";
+import type { ChatMessage, FunctionDefinition } from "../../domain/generation/types.js";
 
 export interface MockCall {
   kind: "chat" | "tool";
@@ -13,6 +15,7 @@ type Schema = Record<string, unknown> | undefined;
 /** Gera um valor mínimo que satisfaz um JSON Schema simples (usado como resposta padrão do mock). */
 export function exampleFromSchema(schema: Schema, name = "campo"): unknown {
   if (!schema) return `exemplo de ${name}`;
+  if (Array.isArray(schema.enum) && schema.enum.length > 0) return schema.enum[0];
   switch (schema.type) {
     case "string":
       return `texto de exemplo para ${name}`;
@@ -51,21 +54,31 @@ export class MockProvider implements Provider {
     readonly id = "mock",
   ) {}
 
-  async chat(messages: ChatMessage[], model: string, onChunk?: (a: string) => void): Promise<string> {
-    const call: MockCall = { kind: "chat", messages, model };
-    this.calls.push(call);
-    const out = await this.handler(call);
-    onChunk?.(out);
-    return out;
+  chat(messages: ChatMessage[], model: string, onChunk?: (a: string) => void): Promise<string> {
+    return this.respond({ kind: "chat", messages, model }, onChunk);
   }
 
-  async chatWithTool(
+  chatWithStructuredOutput<T>(
+    messages: ChatMessage[],
+    model: string,
+    schema: z.ZodType<T>,
+    options: StructuredOptions = {},
+  ): Promise<T> {
+    return this.chatWithTool(messages, model, toolFor(schema, options), options.onChunk).then((raw) =>
+      parseStructured(schema, raw),
+    );
+  }
+
+  chatWithTool(
     messages: ChatMessage[],
     model: string,
     tool: FunctionDefinition,
     onChunk?: (a: string) => void,
   ): Promise<string> {
-    const call: MockCall = { kind: "tool", messages, model, tool };
+    return this.respond({ kind: "tool", messages, model, tool }, onChunk);
+  }
+
+  private async respond(call: MockCall, onChunk?: (a: string) => void): Promise<string> {
     this.calls.push(call);
     const out = await this.handler(call);
     onChunk?.(out);

@@ -1,11 +1,57 @@
 import { z } from "zod";
 import { PROMPTS_VERSION } from "../prompts/index.js";
-import { DOCUMENT_KINDS } from "../pipeline/steps.js";
-import type { DocumentKind, Epic, PipelineState } from "../types.js";
-import { CURRENT_SCHEMA_VERSION, ExportV1Schema, SUPPORTED_SCHEMA_VERSIONS, type ExportV1 } from "./schema.js";
+import { DOCUMENT_KINDS } from "../domain/generation/steps.js";
+import type { DocumentKind, Documents, Epic, PipelineState } from "../domain/generation/types.js";
+import { OUTPUTS, type Bdd } from "../domain/generation/schemas.js";
+import {
+  CURRENT_SCHEMA_VERSION,
+  ExportV1Schema,
+  ExportV2Schema,
+  SUPPORTED_SCHEMA_VERSIONS,
+  type ExportV1,
+  type ExportV2,
+} from "./schema.js";
 
-export { CURRENT_SCHEMA_VERSION, ExportV1Schema, SUPPORTED_SCHEMA_VERSIONS };
-export type { ExportV1 };
+export { CURRENT_SCHEMA_VERSION, ExportV1Schema, ExportV2Schema, SUPPORTED_SCHEMA_VERSIONS };
+export type { ExportV1, ExportV2 };
+
+const SCHEMA_OF: Record<DocumentKind, (typeof OUTPUTS)[keyof typeof OUTPUTS]["schema"]> = {
+  expandedPrompt: OUTPUTS["sofia:starter:expand-prompt"].schema,
+  requirementDocument: OUTPUTS["sofia:starter:requirement-document"].schema,
+  projectPlan: OUTPUTS["sofia:starter:project-plan"].schema,
+  projectScope: OUTPUTS["sofia:starter:project-scope"].schema,
+  projectArchitecture: OUTPUTS["sofia:starter:project-architecture"].schema,
+};
+
+/** Vários documentos de uma vez (ex.: as colunas de um projeto guardado em string); ignora os ausentes. */
+export function parseDocuments(texts: Partial<Record<DocumentKind, string | undefined>>): Documents {
+  const documents: Record<string, unknown> = {};
+  for (const kind of DOCUMENT_KINDS) {
+    const text = texts[kind];
+    if (text) documents[kind] = parseDocument(kind, text);
+  }
+  return documents as Documents;
+}
+
+/**
+ * Lê o JSON (string) de um documento guardado por versões antigas (0.1.x, export v1) e devolve o objeto
+ * tipado. Lança `InvalidExportError` se o texto não bate com o formato do documento.
+ */
+export function parseDocument<K extends DocumentKind>(
+  kind: K,
+  json: string,
+): NonNullable<PipelineState["documents"][K]> {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(json);
+  } catch {
+    throw new InvalidExportError(`O documento "${kind}" não é um JSON válido.`);
+  }
+  const parsed = SCHEMA_OF[kind].safeParse(raw);
+  if (!parsed.success)
+    throw new InvalidExportError(`O documento "${kind}" não tem o formato esperado:\n${z.prettifyError(parsed.error)}`);
+  return parsed.data as NonNullable<PipelineState["documents"][K]>;
+}
 
 export class UnsupportedSchemaVersionError extends Error {
   constructor(readonly version: unknown) {
@@ -28,13 +74,15 @@ export class InvalidExportError extends Error {
  * Gera o JSON de exportação. Os campos são copiados um a um (nunca `...state`),
  * então nada fora do schema, como chaves de API, vai para o arquivo.
  */
-export function exportProject(state: PipelineState): ExportV1 {
+export function exportProject(state: PipelineState): ExportV2 {
   const artifacts = DOCUMENT_KINDS.flatMap((kind) => {
     const content = state.documents[kind];
-    return content === undefined ? [] : [{ kind, content, status: state.status[kind] ?? "SUCCESS" }];
+    return content === undefined
+      ? []
+      : [{ kind, content, status: state.status[kind] ?? "SUCCESS" } as ExportV2["artifacts"][number]];
   });
 
-  const status: Record<string, ExportV1["artifacts"][number]["status"]> = {};
+  const status: Record<string, ExportV2["artifacts"][number]["status"]> = {};
   for (const [k, v] of Object.entries(state.status)) {
     if (v && (k === "epics" || state.documents[k as DocumentKind] === undefined)) status[k] = v;
   }
@@ -49,7 +97,12 @@ export function exportProject(state: PipelineState): ExportV1 {
       language: state.language,
       createdAt: state.createdAt,
     },
-    generation: { provider: state.provider, model: state.model, promptsVersion: PROMPTS_VERSION },
+    generation: {
+      provider: state.provider,
+      model: state.model,
+      promptsVersion: PROMPTS_VERSION,
+      usage: state.usage && { ...state.usage },
+    },
     status,
     artifacts,
     epics: state.epics.map((e) => ({
@@ -75,6 +128,37 @@ export interface ImportOptions {
   preserveIds?: boolean;
 }
 
+function parseExport<T extends z.ZodType>(schema: T, json: unknown): z.infer<T> {
+  const parsed = schema.safeParse(json);
+  if (!parsed.success) {
+    throw new InvalidExportError(`Arquivo de exportação inválido:\n${z.prettifyError(parsed.error)}`);
+  }
+  return parsed.data;
+}
+
+/** v1 guardava documentos e BDD como string JSON; vira objeto tipado (ou erro claro se não bater). */
+function upgradeV1(json: unknown): ExportV2 {
+  const v1 = parseExport(ExportV1Schema, json);
+  return {
+    ...v1,
+    schemaVersion: 2,
+    artifacts: v1.artifacts.map(
+      (a) => ({ ...a, content: parseDocument(a.kind, a.content) }) as ExportV2["artifacts"][number],
+    ),
+    epics: v1.epics.map((e) => ({ ...e, bdd: e.bdd === undefined ? undefined : parseBdd(e.bdd) })),
+  };
+}
+
+function parseBdd(json: string): Bdd {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(json);
+  } catch {
+    throw new InvalidExportError("O BDD de um épico não é um JSON válido.");
+  }
+  return parseExport(OUTPUTS["sofia:starter:map-bdd"].schema, raw);
+}
+
 const stripUndefined = <T extends object>(o: T): T =>
   Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T;
 
@@ -98,18 +182,14 @@ export function importProject(json: unknown, opts: ImportOptions = {}): Pipeline
     throw new UnsupportedSchemaVersionError(version);
   }
 
-  const parsed = ExportV1Schema.safeParse(json);
-  if (!parsed.success) {
-    throw new InvalidExportError(`Arquivo de exportação inválido:\n${z.prettifyError(parsed.error)}`);
-  }
-  const data = parsed.data;
+  const data = version === 1 ? upgradeV1(json) : parseExport(ExportV2Schema, json);
 
   const keep = opts.preserveIds === true;
   const newId = () => crypto.randomUUID();
   const ids = <T extends { id: string }>(x: T): { id: string; originalId?: string } =>
     keep ? { id: x.id } : { id: newId(), originalId: x.id };
 
-  const documents: PipelineState["documents"] = {};
+  const documents: Record<string, unknown> = {};
   const status: PipelineState["status"] = { ...(data.status as PipelineState["status"]) };
   for (const a of data.artifacts) {
     documents[a.kind] = a.content;
@@ -142,7 +222,8 @@ export function importProject(json: unknown, opts: ImportOptions = {}): Pipeline
     createdAt: data.project.createdAt,
     provider: data.generation.provider,
     model: data.generation.model,
-    documents,
+    usage: data.generation.usage,
+    documents: documents as PipelineState["documents"],
     epics,
     status,
     errors: {},

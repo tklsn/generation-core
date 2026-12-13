@@ -1,3 +1,12 @@
+import type {
+  Bdd,
+  ExpandedPrompt,
+  ProjectArchitecture,
+  ProjectPlan,
+  ProjectScope,
+  RequirementDocument,
+} from "./schemas.js";
+
 export interface FunctionDefinition {
   name: string;
   description?: string;
@@ -9,7 +18,8 @@ export interface ChatMessage {
   content: string;
 }
 
-export type AIStatus = "PENDING" | "SKIPPED" | "DOING" | "SUCCESS" | "FAILURE";
+export const AI_STATUSES = ["PENDING", "SKIPPED", "DOING", "SUCCESS", "FAILURE"] as const;
+export type AIStatus = (typeof AI_STATUSES)[number];
 
 export interface PromptEntry {
   parameters: Record<string, { type: string }>;
@@ -20,12 +30,23 @@ export interface PromptEntry {
 export type PromptLocale = "pt-BR" | "en-US";
 
 /** Os cinco documentos, na ordem de geração. */
-export type DocumentKind =
-  | "expandedPrompt"
-  | "requirementDocument"
-  | "projectPlan"
-  | "projectScope"
-  | "projectArchitecture";
+export const DOCUMENT_KIND_VALUES = [
+  "expandedPrompt",
+  "requirementDocument",
+  "projectPlan",
+  "projectScope",
+  "projectArchitecture",
+] as const;
+export type DocumentKind = (typeof DOCUMENT_KIND_VALUES)[number];
+
+/** O objeto tipado de cada documento (validado por zod; ver `schemas.ts`). */
+export interface Documents {
+  expandedPrompt?: ExpandedPrompt;
+  requirementDocument?: RequirementDocument;
+  projectPlan?: ProjectPlan;
+  projectScope?: ProjectScope;
+  projectArchitecture?: ProjectArchitecture;
+}
 
 /** Tudo o que o pipeline gera. `userStories` e `bdd` são por épico. */
 export type ArtifactKind = DocumentKind | "epics" | "userStories" | "bdd";
@@ -46,10 +67,15 @@ export interface Epic {
   name: string;
   description: string;
   features: string[];
-  /** JSON do BDD devolvido pelo modelo (string, como no D.E.C.K). */
-  bdd?: string;
+  bdd?: Bdd;
   userStories: UserStory[];
   status: { userStories?: AIStatus; bdd?: AIStatus };
+}
+
+/** Tokens cobrados pelo provedor. */
+export interface Usage {
+  inputTokens: number;
+  outputTokens: number;
 }
 
 /**
@@ -66,7 +92,9 @@ export interface PipelineState {
   createdAt: string;
   provider?: string;
   model?: string;
-  documents: Partial<Record<DocumentKind, string>>;
+  /** Total de tokens gastos no projeto, com retentativas. Ausente se o provedor não informar. */
+  usage?: Usage;
+  documents: Documents;
   epics: Epic[];
   status: Partial<Record<DocumentKind | "epics", AIStatus>>;
   /** Última mensagem de erro por artefato (`bdd:<epicId>` para os de épico). */
