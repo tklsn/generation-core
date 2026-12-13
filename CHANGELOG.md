@@ -1,6 +1,30 @@
 # Changelog
 
 
+## v0.2.0
+
+[compare changes](https://github.com/tklsn/generation-core/compare/v0.1.5...v0.2.0)
+
+### 💅 Refactors
+
+- ⚠️  Estado tipado com zod, perfil compact, tokens e nova estrutura ([165593f](https://github.com/tklsn/generation-core/commit/165593f))
+
+### 📖 Documentation
+
+- Como funciona, perfil compact, tokens e benchmark por modelo ([5893b21](https://github.com/tklsn/generation-core/commit/5893b21))
+
+### 🤖 CI
+
+- Workflow de testes em PRs e pnpm no release ([22568a0](https://github.com/tklsn/generation-core/commit/22568a0))
+
+#### ⚠️ Breaking Changes
+
+- ⚠️  Estado tipado com zod, perfil compact, tokens e nova estrutura ([165593f](https://github.com/tklsn/generation-core/commit/165593f))
+
+### ❤️ Contributors
+
+- Sidney Alex
+
 ## v0.1.5
 
 [compare changes](https://github.com/tklsn/generation-core/compare/v0.1.4...v0.1.5)
