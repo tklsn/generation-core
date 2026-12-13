@@ -44,10 +44,13 @@ const labelOf = (key: string) => FIELD_LABELS[key] ?? key.replace(/_/g, " ");
 /** Um item de lista: título, descrição e os demais campos; listas de objetos descem um nível. */
 function itemLines(item: Record<string, unknown>, level: number): string[] {
   const lines: string[] = [];
-  const titleKey = item.title ? "title" : "name";
+  // Item sem título nem nome (requisitos) usa o id, para a descrição não vir antes dele.
+  const titleKey = item.title ? "title" : item.name ? "name" : "id";
   const title = item[titleKey];
   if (typeof title === "string" && title) lines.push(`\n${"#".repeat(Math.min(level, 6))} ${title}\n`);
-  if (typeof item.description === "string" && item.description) lines.push(item.description);
+  if (typeof item.description === "string" && item.description)
+    // Sem título, a linha em branco impede o texto de grudar no campo do item anterior.
+    lines.push(lines.length ? item.description : `\n${item.description}`);
   for (const [key, value] of Object.entries(item)) {
     if (key === titleKey || key === "description" || isEmpty(value)) continue;
     if (isStringArray(value)) lines.push(`\n_${labelOf(key)}_\n`, bullets(value));
