@@ -1,4 +1,4 @@
-import type { FunctionDefinition } from "./types.js";
+import type { FunctionDefinition } from "./domain/generation/types.js";
 
 type Schema = Record<string, unknown>;
 

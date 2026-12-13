@@ -135,3 +135,36 @@ describe("importação rejeita arquivos ruins, com erro claro", () => {
     expect(() => importProject(file)).toThrow(InvalidExportError);
   });
 });
+
+describe("export v2 (objetos tipados) e import de v1", () => {
+  it("exporta documentos e BDD como objetos, schemaVersion 2", async () => {
+    const file = exportProject(await fullProject());
+    expect(file.schemaVersion).toBe(2);
+    expect(typeof file.artifacts[0]!.content).toBe("object");
+    expect(typeof file.epics[0]!.bdd).toBe("object");
+  });
+
+  it("importa um arquivo v1 (conteúdo em string JSON) e devolve objetos tipados", async () => {
+    const v2 = JSON.parse(JSON.stringify(exportProject(await fullProject())));
+    const v1 = {
+      ...v2,
+      schemaVersion: 1,
+      artifacts: v2.artifacts.map((a: { content: unknown }) => ({ ...a, content: JSON.stringify(a.content) })),
+      epics: v2.epics.map((e: { bdd: unknown }) => ({ ...e, bdd: JSON.stringify(e.bdd) })),
+    };
+    const state = importProject(v1);
+    expect(state.documents.expandedPrompt).toEqual(v2.artifacts[0].content);
+    expect(state.epics[0]!.bdd).toEqual(v2.epics[0].bdd);
+  });
+
+  it("v1 com documento fora do formato dá erro claro", async () => {
+    const v2 = JSON.parse(JSON.stringify(exportProject(await fullProject())));
+    const v1 = {
+      ...v2,
+      schemaVersion: 1,
+      artifacts: [{ ...v2.artifacts[0], content: '{"x":1}' }],
+      epics: [],
+    };
+    expect(() => importProject(v1)).toThrow(InvalidExportError);
+  });
+});

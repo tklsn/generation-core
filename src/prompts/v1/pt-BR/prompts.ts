@@ -1,7 +1,7 @@
 // Gerado a partir de deck/prompts.ts (somente as chaves sofia:starter:*), v1, pt-BR.
 // Idêntico ao export de produção do synomilia (relatorios/anexos/prompts-producao.json).
 // Não edite o texto sem criar uma nova versão (v2).
-import type { PromptEntry } from "../../../types.js";
+import type { PromptEntry } from "../../../domain/generation/types.js";
 
 export const prompts: Record<string, PromptEntry> = {
   "sofia:starter:epic-map": {

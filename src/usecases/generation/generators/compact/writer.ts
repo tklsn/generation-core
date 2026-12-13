@@ -1,0 +1,56 @@
+import { IncompleteResponseError } from "../../../../domain/errors.js";
+import type { ChatMessage, PipelineState } from "../../../../domain/generation/types.js";
+import { SHOTS, type Shot, type Topic } from "./shots.js";
+import { fresh, lower, parseLines } from "./text.js";
+
+/** Manda as mensagens ao modelo e devolve o texto da resposta. */
+export type Say = (messages: ChatMessage[]) => Promise<string>;
+
+export function writer(say: Say, state: PipelineState) {
+  const idea = state.prompt.length > 300 ? `${state.prompt.slice(0, 300)}…` : state.prompt;
+  const app = `sistema de ${lower(idea.replace(/^(um |uma )?(app|aplicativo|sistema) (de |para )?/i, ""))}`;
+  const language = /^pt/i.test(state.language) ? "" : ` Responda no idioma ${state.language}.`;
+
+  /** Pergunta em formato de brevidade (campos fixos, como em fraseologia de aviação): "SIS: x. ÁREA: y. LISTAR: n." */
+  const ask = (request: string) => `SIS: ${app}. ${request}`;
+
+  const send = async (shots: Shot[], question: string) => {
+    const answer = await say([
+      ...shots.flatMap<ChatMessage>(([q, a]) => [
+        { role: "user", content: q },
+        { role: "assistant", content: a },
+      ]),
+      { role: "user", content: question + language },
+    ]);
+    // Modelos nano tratam o rótulo "SIS:" como nome do produto ("O SIS é um sistema…").
+    return answer.replace(/\bSIS\b/g, "sistema");
+  };
+
+  /**
+   * Todos os itens que o modelo der, sem teto. `min` é só o piso: abaixo dele, pede mais, informando o que
+   * já veio, até o modelo não ter nada novo. Sem nenhum item, falha (o pipeline retenta).
+   */
+  async function items(topic: Topic, question: string, min: number): Promise<string[]> {
+    const shots = SHOTS[topic] as Shot[];
+    const found = parseLines(await send(shots, question), shots);
+    while (found.length < min) {
+      const known = found.length > 0 ? `: ${found.join("; ")}` : "";
+      const more = fresh(parseLines(await send(shots, `${question} SEM REPETIR${known}.`), shots), found);
+      if (more.length === 0) break;
+      found.push(...more);
+    }
+    if (found.length === 0) throw new IncompleteResponseError(`nenhum item para "${topic}"`);
+    return found;
+  }
+
+  async function text(topic: Topic, question: string): Promise<string> {
+    const answer = (await send(SHOTS[topic] as Shot[], question)).trim().split(/\n\s*\n/)[0]!;
+    const value = answer.replace(/\s*\n\s*/g, " ").trim();
+    if (!value) throw new IncompleteResponseError(`resposta vazia para "${topic}"`);
+    return value;
+  }
+
+  return { ask, items, text };
+}
+
+export type Writer = ReturnType<typeof writer>;

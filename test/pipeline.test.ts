@@ -9,7 +9,7 @@ import {
   retryArtifact,
   runPipeline,
 } from "../src/index.js";
-import { fastOpts, systemOf as system, toolName, validFor } from "./helpers.js";
+import { fastOpts, stepOrRepair, systemOf as system, toolName, validFor } from "./helpers.js";
 
 const DOC_TOOLS = DOCUMENT_STEPS.map((s) => getToolDefinition(s.promptRef)!.name);
 const names = (p: MockProvider) => p.calls.map(toolName);
@@ -215,14 +215,17 @@ describe("falha e retentativa", () => {
     });
     const state = await runPipeline(newState(), fastOpts(provider));
     expect(state.status.expandedPrompt).toBe("SUCCESS");
-    expect(names(provider).filter((x) => x === DOC_TOOLS[0])).toHaveLength(2);
+    // Reparo progressivo: o passo não é refeito inteiro; só os campos que faltavam são pedidos de novo.
+    expect(names(provider).filter((x) => x === DOC_TOOLS[0])).toHaveLength(1);
+    expect(names(provider).filter((x) => x === "corrigir_trecho").length).toBeGreaterThan(0);
+    expect(state.documents.expandedPrompt!.overview).toBeTruthy();
   });
 
   it("IncompleteResponseError diz qual campo faltou e guarda um trecho da resposta", async () => {
-    const provider = new MockProvider((call) => (call.tool!.name === DOC_TOOLS[0] ? '{"x":1}' : validFor(call)));
+    const provider = new MockProvider((call) => (stepOrRepair(call, DOC_TOOLS[0]!) ? '{"x":1}' : validFor(call)));
     const attempts: { attempt: number; willRetry: boolean; error: unknown }[] = [];
     const state = await runPipeline(newState(), { ...fastOpts(provider), onError: (i) => attempts.push(i) });
-    expect(state.errors.expandedPrompt).toMatch(/campo ".+" vazio ou ausente/);
+    expect(state.errors.expandedPrompt).toMatch(/campo ".+" (vazio|ausente)/);
     expect(attempts.map((a) => [a.attempt, a.willRetry])).toEqual([
       [1, true],
       [2, true],
@@ -232,7 +235,7 @@ describe("falha e retentativa", () => {
   });
 
   it("JSON de épicos sem a lista gera erro claro, não TypeError", async () => {
-    const provider = new MockProvider((call) => (call.tool!.name === "create_epics" ? '{"outra":[]}' : validFor(call)));
+    const provider = new MockProvider((call) => (stepOrRepair(call, "create_epics") ? '{"outra":[]}' : validFor(call)));
     const state = await runPipeline(newState(), fastOpts(provider));
     expect(state.errors.epics).toMatch(/campo "epics" ausente/);
   });
@@ -261,5 +264,213 @@ describe("falha e retentativa", () => {
     const state = await runPipeline(newState(), fastOpts(provider));
     expect(state.status.expandedPrompt).toBe("FAILURE");
     expect(state.errors.expandedPrompt).toMatch(/vazia/i);
+  });
+});
+
+describe("validação e ordem", () => {
+  const run = (handler: ConstructorParameters<typeof MockProvider>[0]) =>
+    runPipeline(newState(), fastOpts(new MockProvider(handler)));
+
+  it("as histórias recebem o BDD do épico", async () => {
+    const provider = new MockProvider((call) =>
+      validFor(call, call.tool!.name === "generate_bdd_scenarios" ? { marca: "MARCA-BDD" } : {}),
+    );
+    await runPipeline(newState(), fastOpts(provider));
+    const stories = provider.calls.find((c) => c.tool!.name === "create_user_stories")!;
+    expect(system(stories)).toContain("MARCA-BDD");
+  });
+
+  it.each(['{"epics":[]}', '{"epics":[{"description":"sem nome"}]}'])("rejeita épicos %s", async (answer) => {
+    const state = await run((call) => (stepOrRepair(call, "create_epics") ? answer : validFor(call)));
+    expect(state.status.epics).toBe("FAILURE");
+  });
+
+  it("rejeita BDD que não é o JSON pedido", async () => {
+    const state = await run((call) => (call.tool!.name === "generate_bdd_scenarios" ? "não sei" : validFor(call)));
+    expect(state.epics[0]!.status.bdd).toBe("FAILURE");
+  });
+
+  it("salva só o JSON quando vem texto em volta", async () => {
+    const state = await run((call) => "Claro!\n```json\n" + validFor(call) + "\n```");
+    expect(state.documents.expandedPrompt).toMatchObject({ overview: expect.any(String) });
+  });
+
+  it("retoma um passo salvo em DOING", async () => {
+    const state = newState();
+    state.status.expandedPrompt = "DOING";
+    await runPipeline(state, fastOpts(new MockProvider()));
+    expect(state.status.expandedPrompt).toBe("SUCCESS");
+  });
+
+  it("falha do onChange não refaz a chamada ao modelo", async () => {
+    const provider = new MockProvider();
+    const onChange = (s: { status: { expandedPrompt?: string } }) => {
+      if (s.status.expandedPrompt === "SUCCESS") throw new Error("disco cheio");
+    };
+    await expect(runPipeline(newState(), { ...fastOpts(provider), onChange })).rejects.toThrow("disco cheio");
+    expect(provider.calls).toHaveLength(1);
+  });
+
+  it.each([
+    [{ status: 401 }, 1],
+    [{ retryable: false }, 1],
+    [{ status: 429 }, 3],
+  ])("erro %o é tentado %i vez(es)", async (extra, times) => {
+    const provider = new MockProvider(() => {
+      throw Object.assign(new Error("x"), extra);
+    });
+    await runPipeline(newState(), fastOpts(provider));
+    expect(provider.calls).toHaveLength(times);
+  });
+});
+
+describe("perfil compact (modelo pequeno)", () => {
+  it("quebra cada passo em chamadas curtas e monta o resultado válido", async () => {
+    const provider = new MockProvider();
+    const state = await runPipeline(newState(), { ...fastOpts(provider), profile: "compact" });
+
+    expect(state.status).toMatchObject({ expandedPrompt: "SUCCESS", projectArchitecture: "SUCCESS", epics: "SUCCESS" });
+    expect(state.errors).toEqual({});
+    expect(state.epics.length).toBeGreaterThan(0);
+    expect(provider.calls.length).toBeGreaterThan(20); // bem mais que os 8 passos
+    // Só texto puro, cada pergunta com exemplo resolvido e a ideia original (âncora).
+    for (const c of provider.calls) {
+      expect(c.kind).toBe("chat");
+      expect(c.messages[1]!.role).toBe("assistant");
+      expect(c.messages.at(-1)!.content).toContain("pROMPT-ORIGINAL");
+    }
+  });
+
+  it("o código controla a quantidade: numera, deduplica e descarta cópia do exemplo", async () => {
+    const provider = new MockProvider((call) => {
+      const asked = call.messages.at(-1)!.content;
+      if (asked.includes("LISTAR: áreas."))
+        return "Áreas:\n1. Gastos\n2. **Metas**\n3. Gastos\n4. Acervo\n5. Relatórios.";
+      return "1. primeira linha\n2. segunda linha";
+    });
+    const state = await runPipeline(newState(), { ...fastOpts(provider), profile: "compact" });
+    expect(state.errors).toEqual({});
+    // "Acervo" é do exemplo, "Gastos" repetido, "Áreas:" é título.
+    expect(state.epics.map((e) => e.name)).toEqual(["Gastos", "Metas", "Relatórios"]);
+    expect(state.epics[0]!.userStories.map((s) => s.title)).toEqual(["Primeira linha", "Segunda linha"]);
+    expect(state.documents.requirementDocument!.functional_requirements[0]!.id).toBe("RF-1");
+  });
+
+  it("pede BDD e histórias por funcionalidade do épico", async () => {
+    const provider = new MockProvider((call) => {
+      const asked = call.messages.at(-1)!.content;
+      if (asked.includes("LISTAR: funcionalidades.")) return "1. Cadastro\n2. Consulta";
+      // Desejos diferentes por funcionalidade.
+      if (asked.includes("LISTAR: desejos do usuário."))
+        return `Quero usar ${asked.includes("- Cadastro") ? "cadastro" : "consulta"}`;
+      return "uma resposta";
+    });
+    const state = await runPipeline(newState(), { ...fastOpts(provider), profile: "compact" });
+    expect(state.errors).toEqual({});
+    expect(state.epics[0]!.bdd!.features.map((f) => f.name)).toEqual(["Cadastro", "Consulta"]);
+    expect(state.epics[0]!.userStories.map((s) => s.title)).toEqual(["Usar cadastro", "Usar consulta"]);
+  });
+
+  it("não corta o que o modelo der e pede mais só abaixo do mínimo", async () => {
+    const many = Array.from("abcdefghijkl", (c, i) => `${i + 1}. setor ${c}${c}${c}`).join("\n");
+    const provider = new MockProvider((call) => {
+      const asked = call.messages.at(-1)!.content;
+      if (asked.includes("LISTAR: áreas.")) return many;
+      return "uma resposta";
+    });
+    const state = await runPipeline(newState(), { ...fastOpts(provider), profile: "compact" });
+    expect(state.epics).toHaveLength(12);
+    const asked = provider.calls.map((c) => c.messages.at(-1)!.content);
+    expect(asked.filter((a) => a.includes("LISTAR: áreas.") && a.includes("SEM REPETIR"))).toHaveLength(0);
+    expect(asked.some((a) => a.includes("SEM REPETIR: uma resposta"))).toBe(true);
+  });
+
+  it("reenvia ao modelo o motivo quando a resposta tem molde copiado", async () => {
+    let first = true;
+    const provider = new MockProvider((call) => {
+      if (first && call.tool!.name === "create_epics") {
+        first = false;
+        return JSON.stringify({ epics: [{ name: "benefício", description: "d", features: ["f"] }] });
+      }
+      return validFor(call);
+    });
+    const state = await runPipeline(newState(), fastOpts(provider));
+    expect(state.status.epics).toBe("SUCCESS");
+    // Reparo progressivo: só o item com o molde copiado é refeito, e o pedido diz o motivo.
+    const fix = provider.calls.find((c) => c.tool?.name === "corrigir_trecho")!;
+    expect(fix.messages.at(-1)!.content).toContain("repete o molde");
+  });
+});
+
+describe("filtro de molde copiado", () => {
+  it("só rejeita o texto inteiro entre colchetes, não texto que começa com um prefixo entre colchetes", async () => {
+    const { findJunk } = await import("../src/json.js");
+    expect(findJunk(["<condição>", "[Descrição]"])).toBeTruthy();
+    expect(findJunk(["[Fase 1] Modelar o banco (inicial)", "(Fase 2) Criar telas (MVP)"])).toBeNull();
+  });
+});
+
+describe("motivo da rejeição", () => {
+  it("aponta o campo exato quando nenhum item da lista serve", async () => {
+    const { describeToolResultProblem } = await import("../src/json.js");
+    const tool = getToolDefinition("sofia:starter:map-bdd")!;
+    const raw = '{"features":[{"name":"F","scenarios":[{"title":"T","given":["a"],"when":["b"],"then":[]}]}]}';
+    expect(describeToolResultProblem(raw, tool)).toContain("features[0].scenarios[0].then");
+  });
+});
+
+describe("reparo progressivo e saída estruturada tipada", () => {
+  it("refaz só o item ruim e mantém os itens bons (sem refazer o artefato inteiro)", async () => {
+    const provider = new MockProvider((call) => {
+      if (call.tool!.name === "create_epics") {
+        return JSON.stringify({
+          epics: [
+            { name: "Bom", description: "descrição boa", features: ["f"] },
+            { name: "", description: "sem nome", features: ["f"] },
+          ],
+        });
+      }
+      if (call.tool!.name === "corrigir_trecho") {
+        return JSON.stringify({ value: { name: "Consertado", description: "agora com nome", features: ["f"] } });
+      }
+      return validFor(call);
+    });
+    const state = await runPipeline(newState(), fastOpts(provider));
+    expect(state.status.epics).toBe("SUCCESS");
+    expect(state.epics.map((e) => e.name)).toEqual(["Bom", "Consertado"]);
+    expect(names(provider).filter((n) => n === "create_epics")).toHaveLength(1);
+    expect(names(provider).filter((n) => n === "corrigir_trecho")).toHaveLength(1);
+  });
+
+  it("item que não tem conserto é descartado se a lista tem outros", async () => {
+    const provider = new MockProvider((call) => {
+      if (call.tool!.name === "create_epics") {
+        return JSON.stringify({
+          epics: [
+            { name: "Bom", description: "ok", features: ["f"] },
+            { name: "", description: "ruim", features: ["f"] },
+          ],
+        });
+      }
+      return call.tool!.name === "corrigir_trecho" ? '{"value":{}}' : validFor(call);
+    });
+    const state = await runPipeline(newState(), fastOpts(provider));
+    expect(state.status.epics).toBe("SUCCESS");
+    expect(state.epics.map((e) => e.name)).toEqual(["Bom"]);
+  });
+
+  it("chatWithStructuredOutput devolve o objeto tipado e valida com zod", async () => {
+    const { ProjectPlanSchema } = await import("../src/index.js");
+    const ok = await new MockProvider().chatWithStructuredOutput(
+      [{ role: "user", content: "x" }],
+      "m",
+      ProjectPlanSchema,
+      { name: "plano" },
+    );
+    expect(ok.tasks.length).toBeGreaterThan(0);
+    const bad = new MockProvider(() => '{"section_title":"t"}');
+    await expect(
+      bad.chatWithStructuredOutput([{ role: "user", content: "x" }], "m", ProjectPlanSchema),
+    ).rejects.toMatchObject({ name: "IncompleteResponseError", issues: expect.any(Array) });
   });
 });

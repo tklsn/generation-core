@@ -23,7 +23,7 @@ function fakeFetch(message: object, seen: Seen[]): typeof fetch {
     seen.push({
       url: String(input instanceof Request ? input.url : input),
       headers: new Headers(init?.headers),
-      body: JSON.parse(String(init?.body)),
+      body: JSON.parse(init?.body as string),
     });
     const body = JSON.stringify({
       id: "x",
@@ -233,5 +233,70 @@ describe("adaptadores de provedor (fetch simulado, sem rede)", () => {
     );
     expect(out).toBe('{"a":"b"}');
     expect(partials).toEqual(['{"a":', '{"a":"b"}']);
+  });
+});
+
+/** Servidor falso: `reject` devolve a mensagem do 400 para um pedido, ou nada para aceitar. */
+function picky(reject: (body: Record<string, any>) => string | undefined, seen: Record<string, any>[]): typeof fetch {
+  return (async (_input: unknown, init?: RequestInit) => {
+    const body = JSON.parse(init?.body as string);
+    seen.push(body);
+    const message = reject(body);
+    const payload = message
+      ? { error: { message } }
+      : { choices: [{ finish_reason: "stop", message: { role: "assistant", content: '```json\n{"a":1}\n```' } }] };
+    return new Response(JSON.stringify(payload), {
+      status: message ? 400 : 200,
+      headers: { "content-type": "application/json" },
+    });
+  }) as typeof fetch;
+}
+
+describe("compatibilidade com modelos", () => {
+  const make = (reject: Parameters<typeof picky>[0], seen: Record<string, any>[]) =>
+    createProvider({ provider: "openrouter", apiKey: "k", fetch: picky(reject, seen), retryDelayMs: 0 });
+
+  it("não envia temperature", async () => {
+    const seen: Record<string, any>[] = [];
+    await make(() => undefined, seen).chatWithTool(MESSAGES, "m", TOOL);
+    expect(seen[0]).not.toHaveProperty("temperature");
+  });
+
+  it("sem tools: cai até o schema em texto e lembra a escolha", async () => {
+    const seen: Record<string, any>[] = [];
+    const provider = make((b) => (b.tools ? "tools is not supported" : undefined), seen);
+
+    expect(await provider.chatWithTool(MESSAGES, "m", TOOL)).toBe('{"a":1}');
+    expect(seen.map((b) => b.tool_choice)).toEqual(["required", "auto", undefined]);
+    expect(seen[2]!.messages.at(-1).content).toContain("JSON Schema");
+
+    await provider.chatWithTool(MESSAGES, "m", TOOL);
+    expect(seen).toHaveLength(4);
+  });
+
+  it("recusa de parallel_tool_calls tira só esse parâmetro", async () => {
+    const seen: Record<string, any>[] = [];
+    await make(
+      (b) => ("parallel_tool_calls" in b ? "Unknown parameter: parallel_tool_calls" : undefined),
+      seen,
+    ).chatWithTool(MESSAGES, "m", TOOL);
+    expect(seen[1]!.tool_choice).toBe("required");
+    expect(seen[1]).not.toHaveProperty("parallel_tool_calls");
+  });
+
+  it("modelo sem system recebe tudo como user", async () => {
+    const seen: Record<string, any>[] = [];
+    const reject = (b: Record<string, any>) =>
+      b.messages.some((m: { role: string }) => m.role === "system") ? "System role not supported" : undefined;
+    await make(reject, seen).chatWithTool(MESSAGES, "m", TOOL);
+    await make(reject, seen).chat(MESSAGES, "m");
+    expect(seen.at(-1)!.messages.map((m: { role: string }) => m.role)).toEqual(["user"]);
+  });
+
+  it("se tudo for recusado, lança o primeiro erro", async () => {
+    const seen: Record<string, any>[] = [];
+    const reject = (b: Record<string, any>) => (b.tool_choice === "required" ? "primeiro" : "depois");
+    await expect(make(reject, seen).chatWithTool(MESSAGES, "m", TOOL)).rejects.toThrow("primeiro");
+    expect(seen).toHaveLength(3);
   });
 });
