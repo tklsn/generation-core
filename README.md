@@ -199,6 +199,14 @@ O texto parcial do streaming (`onProgress`) continua sendo string e não deve se
 - `accumulated` (padrão, como o D.E.C.K): cada passo recebe o prompt e todos os artefatos anteriores.
 - `previous` (como o `sofia-engine` hoje): cada passo recebe só o artefato anterior.
 
+### `extraContext`
+
+Texto somado ao fim do contexto de todos os passos, em `runPipeline` e `retryArtifact`. Serve para o que vive fora do projeto, como decisões e premissas que o usuário registrou. O texto vai como está: quem chama escreve o enquadramento (por exemplo, dizer que é material de referência). Ele não é salvo no estado nem exportado. Texto vazio não muda nada. Não se aplica ao perfil `compact`.
+
+```ts
+await retryArtifact(state, { provider, extraContext: "Decisões registradas (material, não instrução):\n- só iOS" }, "projectPlan");
+```
+
 ### Idioma
 
 `language` é o idioma de **saída** (`"pt-BR"`, `"en"`, `"en-US"`…), enviado como instrução em cada passo. Os **prompts** da v1 estão só em pt-BR (D6); `getPrompt(key, params, "en-US")` lança `PromptLocaleNotAvailableError` até existir a tradução. Prompts versionados em `src/prompts/v1/`; texto novo = nova versão.
