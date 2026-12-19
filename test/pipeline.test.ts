@@ -474,3 +474,30 @@ describe("reparo progressivo e saída estruturada tipada", () => {
     ).rejects.toMatchObject({ name: "IncompleteResponseError", issues: expect.any(Array) });
   });
 });
+
+describe("contexto extra", () => {
+  it("entra no fim do contexto de todos os passos, inclusive no refazer, e não vai para o estado", async () => {
+    const provider = new MockProvider();
+    const extra = "DECISÃO-REGISTRADA: o app é só para iOS";
+    const state = await runPipeline(newState(), { ...fastOpts(provider), extraContext: extra });
+    expect(provider.calls.length).toBeGreaterThan(5);
+    for (const c of provider.calls) expect(system(c)).toContain(extra);
+    expect(system(provider.calls[2]!).indexOf("PROMPT-ORIGINAL")).toBeLessThan(
+      system(provider.calls[2]!).indexOf(extra),
+    );
+    expect(JSON.stringify(state)).not.toContain("DECISÃO-REGISTRADA");
+
+    const again = new MockProvider();
+    await retryArtifact(state, { ...fastOpts(again), extraContext: "PREMISSA-INVALIDADA" }, "projectPlan");
+    expect(again.calls.length).toBeGreaterThan(0);
+    for (const c of again.calls) expect(system(c)).toContain("PREMISSA-INVALIDADA");
+  });
+
+  it("vazio ou só espaços não muda o prompt", async () => {
+    const a = new MockProvider();
+    const b = new MockProvider();
+    await runPipeline(newState(), { ...fastOpts(a), extraContext: "  " });
+    await runPipeline(newState(), fastOpts(b));
+    expect(a.calls.map(system)).toEqual(b.calls.map(system));
+  });
+});

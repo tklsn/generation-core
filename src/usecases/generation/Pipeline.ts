@@ -13,6 +13,11 @@ export interface PipelineOptions {
   /** Padrão: "accumulated" (D4). Não se aplica ao perfil "compact". */
   contextMode?: ContextMode;
   /**
+   * Texto somado ao fim do contexto de todos os passos (ex.: decisões e premissas registradas pelo usuário).
+   * Vai como está: quem chama escreve o enquadramento. Não é salvo no estado. Não se aplica ao perfil "compact".
+   */
+  extraContext?: string;
+  /**
    * "compact" é para modelos minúsculos (ex.: granite 350M): perguntas curtas em texto puro, com exemplo,
    * e o objeto montado em código. Usa só `provider.chat`. Padrão: "default" (saída estruturada).
    */
@@ -157,9 +162,10 @@ class Pipeline {
 
   private generate(state: PipelineState, step: Step, model: string, feedback?: IncompleteResponseError) {
     const generate = this.options.profile === "compact" ? generateCompact : generateStructured;
+    const extra = this.options.extraContext?.trim();
     return generate({
       state,
-      step,
+      step: extra ? { ...step, context: (mode) => [step.context(mode), extra].filter(Boolean).join("\n\n") } : step,
       model,
       feedback,
       provider: this.options.provider,
