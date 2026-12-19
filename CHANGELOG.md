@@ -1,6 +1,22 @@
 # Changelog
 
 
+## v0.2.2
+
+[compare changes](https://github.com/tklsn/generation-core/compare/v0.2.1...v0.2.2)
+
+### 🚀 Enhancements
+
+- **pipeline:** Opção extraContext, somada ao contexto de cada passo ([80cf5ff](https://github.com/tklsn/generation-core/commit/80cf5ff))
+
+### 🎨 Styles
+
+- Formata o exemplo do extraContext no README ([b4097f4](https://github.com/tklsn/generation-core/commit/b4097f4))
+
+### ❤️ Contributors
+
+- Sidney Alex
+
 ## v0.2.1
 
 [compare changes](https://github.com/tklsn/generation-core/compare/v0.2.0...v0.2.1)
