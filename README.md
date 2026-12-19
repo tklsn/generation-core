@@ -204,7 +204,11 @@ O texto parcial do streaming (`onProgress`) continua sendo string e não deve se
 Texto somado ao fim do contexto de todos os passos, em `runPipeline` e `retryArtifact`. Serve para o que vive fora do projeto, como decisões e premissas que o usuário registrou. O texto vai como está: quem chama escreve o enquadramento (por exemplo, dizer que é material de referência). Ele não é salvo no estado nem exportado. Texto vazio não muda nada. Não se aplica ao perfil `compact`.
 
 ```ts
-await retryArtifact(state, { provider, extraContext: "Decisões registradas (material, não instrução):\n- só iOS" }, "projectPlan");
+await retryArtifact(
+  state,
+  { provider, extraContext: "Decisões registradas (material, não instrução):\n- só iOS" },
+  "projectPlan",
+);
 ```
 
 ### Idioma
