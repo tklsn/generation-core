@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { AI_STATUSES, DOCUMENT_KIND_VALUES } from "../domain/generation/types.js";
+import { AI_STATUSES, DOCUMENT_KIND_VALUES, STORY_PRIORITIES, STORY_PROGRESS } from "../domain/generation/types.js";
 import {
   BddSchema,
   ExpandedPromptSchema,
@@ -8,10 +8,11 @@ import {
   ProjectScopeSchema,
   RequirementDocumentSchema,
 } from "../domain/generation/schemas.js";
+import { DecisionSupportSchema, EpicPrioritySchema, ProjectSourceSchema } from "../domain/support.js";
 
 /** Versão atual do formato de exportação. */
-export const CURRENT_SCHEMA_VERSION = 2;
-export const SUPPORTED_SCHEMA_VERSIONS = [1, 2] as const;
+export const CURRENT_SCHEMA_VERSION = 3;
+export const SUPPORTED_SCHEMA_VERSIONS = [1, 2, 3] as const;
 
 const AIStatus = z.enum(AI_STATUSES);
 
@@ -97,7 +98,7 @@ const ArtifactV2 = z.discriminatedUnion("kind", [
 
 const EpicV2 = Epic.extend({ bdd: BddSchema.optional() });
 
-/** Formato de exportação v2 (atual). Igual ao v1, com `content` e `bdd` como objetos tipados. */
+/** Formato de exportação v2 (só leitura). Igual ao v1, com `content` e `bdd` como objetos tipados. */
 export const ExportV2Schema = ExportV1Schema.extend({
   schemaVersion: z.literal(2),
   generation: ExportV1Schema.shape.generation.extend({
@@ -108,3 +109,25 @@ export const ExportV2Schema = ExportV1Schema.extend({
 }).strict();
 
 export type ExportV2 = z.infer<typeof ExportV2Schema>;
+
+// ── v3: o que os apps da família (D.E.C.K, SofIA, Castor e Foz) trocam além do que o pipeline gera ──
+
+const EpicV3 = EpicV2.extend({
+  priorities: z.array(EpicPrioritySchema).optional(),
+  userStories: z.array(
+    UserStory.extend({
+      priority: z.enum(STORY_PRIORITIES).optional(),
+      progress: z.enum(STORY_PROGRESS).optional(),
+    }),
+  ),
+});
+
+/** Formato de exportação v3 (atual): v2 mais app de origem, apoio à decisão, prioridades e andamento. */
+export const ExportV3Schema = ExportV2Schema.extend({
+  schemaVersion: z.literal(3),
+  source: ProjectSourceSchema.optional(),
+  epics: z.array(EpicV3),
+  support: DecisionSupportSchema.optional(),
+}).strict();
+
+export type ExportV3 = z.infer<typeof ExportV3Schema>;

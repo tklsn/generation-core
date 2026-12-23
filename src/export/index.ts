@@ -3,17 +3,20 @@ import { PROMPTS_VERSION } from "../prompts/index.js";
 import { DOCUMENT_KINDS } from "../domain/generation/steps.js";
 import type { DocumentKind, Documents, Epic, PipelineState } from "../domain/generation/types.js";
 import { OUTPUTS, type Bdd } from "../domain/generation/schemas.js";
+import { DecisionSupportSchema, type DecisionSupport, type ProjectApp } from "../domain/support.js";
 import {
   CURRENT_SCHEMA_VERSION,
   ExportV1Schema,
   ExportV2Schema,
+  ExportV3Schema,
   SUPPORTED_SCHEMA_VERSIONS,
   type ExportV1,
   type ExportV2,
+  type ExportV3,
 } from "./schema.js";
 
-export { CURRENT_SCHEMA_VERSION, ExportV1Schema, ExportV2Schema, SUPPORTED_SCHEMA_VERSIONS };
-export type { ExportV1, ExportV2 };
+export { CURRENT_SCHEMA_VERSION, ExportV1Schema, ExportV2Schema, ExportV3Schema, SUPPORTED_SCHEMA_VERSIONS };
+export type { ExportV1, ExportV2, ExportV3 };
 
 const SCHEMA_OF: Record<DocumentKind, (typeof OUTPUTS)[keyof typeof OUTPUTS]["schema"]> = {
   expandedPrompt: OUTPUTS["sofia:starter:expand-prompt"].schema,
@@ -73,16 +76,17 @@ export class InvalidExportError extends Error {
 /**
  * Gera o JSON de exportação. Os campos são copiados um a um (nunca `...state`),
  * então nada fora do schema, como chaves de API, vai para o arquivo.
+ * `app` é quem exporta; fica em `source`, para quem importa saber de onde o projeto veio.
  */
-export function exportProject(state: PipelineState): ExportV2 {
+export function exportProject(state: PipelineState, app?: ProjectApp): ExportV3 {
   const artifacts = DOCUMENT_KINDS.flatMap((kind) => {
     const content = state.documents[kind];
     return content === undefined
       ? []
-      : [{ kind, content, status: state.status[kind] ?? "SUCCESS" } as ExportV2["artifacts"][number]];
+      : [{ kind, content, status: state.status[kind] ?? "SUCCESS" } as ExportV3["artifacts"][number]];
   });
 
-  const status: Record<string, ExportV2["artifacts"][number]["status"]> = {};
+  const status: Record<string, ExportV3["artifacts"][number]["status"]> = {};
   for (const [k, v] of Object.entries(state.status)) {
     if (v && (k === "epics" || state.documents[k as DocumentKind] === undefined)) status[k] = v;
   }
@@ -90,6 +94,7 @@ export function exportProject(state: PipelineState): ExportV2 {
   return {
     schemaVersion: CURRENT_SCHEMA_VERSION,
     exportedAt: new Date().toISOString(),
+    source: app && { app, projectId: state.id },
     project: {
       id: state.id,
       title: state.title,
@@ -112,14 +117,19 @@ export function exportProject(state: PipelineState): ExportV2 {
       features: [...e.features],
       bdd: e.bdd,
       status: { ...e.status },
+      priorities: e.priorities && structuredClone(e.priorities),
       userStories: e.userStories.map((s) => ({
         id: s.id,
         title: s.title,
         description: s.description,
         acceptanceCriteria: s.acceptanceCriteria,
         subtasks: s.subtasks ? [...s.subtasks] : undefined,
+        priority: s.priority,
+        progress: s.progress,
       })),
     })),
+    // O schema é strict: um campo fora do formato para aqui, não no arquivo.
+    support: state.support && DecisionSupportSchema.parse(state.support),
   };
 }
 
@@ -159,6 +169,16 @@ function parseBdd(json: string): Bdd {
   return parseExport(OUTPUTS["sofia:starter:map-bdd"].schema, raw);
 }
 
+/** Troca os ids do apoio à decisão e as referências entre eles. */
+function withNewIds(support: DecisionSupport): DecisionSupport {
+  const ids = new Map<string, string>();
+  const rename = (id: string) => ids.get(id) ?? ids.set(id, crypto.randomUUID()).get(id)!;
+  const ID_KEYS = new Set(["id", "optionId", "criterionId", "chosenOptionId", "decisionId"]);
+  return JSON.parse(JSON.stringify(support), (key, value) =>
+    ID_KEYS.has(key) && typeof value === "string" ? rename(value) : value,
+  ) as DecisionSupport;
+}
+
 const stripUndefined = <T extends object>(o: T): T =>
   Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T;
 
@@ -182,7 +202,10 @@ export function importProject(json: unknown, opts: ImportOptions = {}): Pipeline
     throw new UnsupportedSchemaVersionError(version);
   }
 
-  const data = version === 1 ? upgradeV1(json) : parseExport(ExportV2Schema, json);
+  const data: ExportV3 =
+    version === 3
+      ? parseExport(ExportV3Schema, json)
+      : { ...(version === 1 ? upgradeV1(json) : parseExport(ExportV2Schema, json)), schemaVersion: 3 };
 
   const keep = opts.preserveIds === true;
   const newId = () => crypto.randomUUID();
@@ -203,6 +226,7 @@ export function importProject(json: unknown, opts: ImportOptions = {}): Pipeline
     features: e.features,
     ...(e.bdd !== undefined ? { bdd: e.bdd } : {}),
     status: e.status,
+    ...(e.priorities ? { priorities: e.priorities } : {}),
     userStories: e.userStories.map((s) =>
       stripUndefined({
         ...ids(s),
@@ -210,6 +234,8 @@ export function importProject(json: unknown, opts: ImportOptions = {}): Pipeline
         description: s.description,
         acceptanceCriteria: s.acceptanceCriteria,
         subtasks: s.subtasks,
+        priority: s.priority,
+        progress: s.progress,
       }),
     ),
   }));
@@ -225,6 +251,8 @@ export function importProject(json: unknown, opts: ImportOptions = {}): Pipeline
     usage: data.generation.usage,
     documents: documents as PipelineState["documents"],
     epics,
+    support: data.support && (keep ? data.support : withNewIds(data.support)),
+    source: data.source,
     status,
     errors: {},
   });

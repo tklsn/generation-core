@@ -1,7 +1,9 @@
 export * from "./domain/errors.js";
 export { stripNulls, toStrictSchema } from "./schema.js";
 export type * from "./domain/generation/types.js";
+export { STORY_PRIORITIES, STORY_PROGRESS } from "./domain/generation/types.js";
 export * from "./domain/generation/schemas.js";
+export * from "./domain/support.js";
 export { chatStructured, parseStructured, toolFor } from "./ports/generation/structured.js";
 export type { StructuredOptions } from "./ports/generation/structured.js";
 export type { Provider } from "./ports/generation/Provider.js";

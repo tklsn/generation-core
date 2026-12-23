@@ -1,3 +1,4 @@
+import type { DecisionSupport, EpicPriority, ProjectSource } from "../support.js";
 import type {
   Bdd,
   ExpandedPrompt,
@@ -51,6 +52,11 @@ export interface Documents {
 /** Tudo o que o pipeline gera. `userStories` e `bdd` são por épico. */
 export type ArtifactKind = DocumentKind | "epics" | "userStories" | "bdd";
 
+export const STORY_PRIORITIES = ["must", "should", "could", "wont"] as const;
+export type StoryPriority = (typeof STORY_PRIORITIES)[number];
+export const STORY_PROGRESS = ["PENDING", "DOING", "DONE"] as const;
+export type StoryProgress = (typeof STORY_PROGRESS)[number];
+
 export interface UserStory {
   id: string;
   /** Id que a história tinha no arquivo importado (só quando a importação gerou ids novos). */
@@ -59,6 +65,10 @@ export interface UserStory {
   description: string;
   acceptanceCriteria?: string;
   subtasks?: string[];
+  /** MoSCoW. */
+  priority?: StoryPriority;
+  /** Andamento da história no aplicativo (não é o status da geração). */
+  progress?: StoryProgress;
 }
 
 export interface Epic {
@@ -70,6 +80,7 @@ export interface Epic {
   bdd?: Bdd;
   userStories: UserStory[];
   status: { userStories?: AIStatus; bdd?: AIStatus };
+  priorities?: EpicPriority[];
 }
 
 /** Tokens cobrados pelo provedor. */
@@ -96,6 +107,10 @@ export interface PipelineState {
   usage?: Usage;
   documents: Documents;
   epics: Epic[];
+  /** Decisões, premissas e riscos. O pipeline não os lê; só acompanham o projeto (ver `extraContext`). */
+  support?: DecisionSupport;
+  /** De onde o projeto foi importado. */
+  source?: ProjectSource;
   status: Partial<Record<DocumentKind | "epics", AIStatus>>;
   /** Última mensagem de erro por artefato (`bdd:<epicId>` para os de épico). */
   errors: Record<string, string>;
