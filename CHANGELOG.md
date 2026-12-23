@@ -1,6 +1,22 @@
 # Changelog
 
 
+## v0.3.0
+
+[compare changes](https://github.com/tklsn/generation-core/compare/v0.2.2...v0.3.0)
+
+### 🚀 Enhancements
+
+- **export:** ⚠️  Formato v3, comum a D.E.C.K, SofIA, Foz e Castor ([ed4f80f](https://github.com/tklsn/generation-core/commit/ed4f80f))
+
+#### ⚠️ Breaking Changes
+
+- **export:** ⚠️  Formato v3, comum a D.E.C.K, SofIA, Foz e Castor ([ed4f80f](https://github.com/tklsn/generation-core/commit/ed4f80f))
+
+### ❤️ Contributors
+
+- Sidney Alex
+
 ## v0.2.2
 
 [compare changes](https://github.com/tklsn/generation-core/compare/v0.2.1...v0.2.2)
