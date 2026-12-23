@@ -291,7 +291,7 @@ Para saber o gasto de uma execução, subtraia o total anterior.
 
 `exportProject(state)` gera um objeto JSON; `importProject(json)` o lê de volta.
 
-- **Formato v2 (atual):** documentos e BDD como objetos tipados. **v1** (0.1.x) guardava a string JSON do modelo; o import converte v1 em v2 e dá erro claro se o conteúdo não bater.
+- **Formato v3 (atual):** app de origem, decisões, premissas, riscos, prioridades e andamento das histórias; ver [formato-do-projeto.md](formato-do-projeto.md). **v2** tinha só documentos e BDD como objetos tipados. **v1** (0.1.x) guardava a string JSON do modelo; o import converte v1 e v2 e dá erro claro se o conteúdo não bater.
 - **Seguro por construção:** os campos são copiados um a um (nunca `...state`) e o schema é `strict`. Nada fora do formato, como uma chave de API, entra no arquivo, e campos desconhecidos na importação são rejeitados.
 - **Ids:** por padrão a importação gera ids novos e guarda o antigo em `originalId`; `preserveIds: true` mantém os do arquivo.
 - `parseDocument` e `parseDocuments` leem documentos guardados como string por versões antigas, úteis para migrar dados salvos.

@@ -48,7 +48,7 @@ await runPipeline(state, {
 // algo falhou? corrija o provedor/modelo e refaça só o que falhou
 await retryArtifact(state, { provider: otherProvider, model: "outro" }, "projectPlan");
 
-const file = exportProject(state); // JSON versionado (schemaVersion 2; importa v1 e v2)
+const file = exportProject(state); // JSON versionado (schemaVersion 3; importa v1, v2 e v3)
 const copy = importProject(file); // ids novos; { preserveIds: true } mantém os ids
 ```
 
@@ -221,7 +221,7 @@ await retryArtifact(
 
 ### Formato de exportação
 
-`exportProject` / `importProject` / `ExportV2Schema` (zod, `strict`; `ExportV1Schema` só para ler arquivos antigos). Versão desconhecida → `UnsupportedSchemaVersionError`; arquivo inválido ou com campo extra → `InvalidExportError` com o caminho do campo. Documentos e BDD vão como objetos tipados. Arquivos v1 (strings JSON) são convertidos ao importar; se um documento não bater com o formato, `InvalidExportError` aponta o campo.
+`exportProject` / `importProject` / `ExportV3Schema` (zod, `strict`; `ExportV1Schema` e `ExportV2Schema` só para ler arquivos antigos). Versão desconhecida → `UnsupportedSchemaVersionError`; arquivo inválido ou com campo extra → `InvalidExportError` com o caminho do campo. Documentos e BDD vão como objetos tipados. Arquivos v1 (strings JSON) são convertidos ao importar; se um documento não bater com o formato, `InvalidExportError` aponta o campo. O que vai no arquivo e o que cada app guarda: [docs/formato-do-projeto.md](docs/formato-do-projeto.md).
 
 ## Instalação
 

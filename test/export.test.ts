@@ -7,6 +7,7 @@ import {
   exportProject,
   importProject,
   runPipeline,
+  type DecisionSupport,
   type PipelineState,
 } from "../src/index.js";
 import { fastOpts, validFor } from "./helpers.js";
@@ -136,10 +137,10 @@ describe("importação rejeita arquivos ruins, com erro claro", () => {
   });
 });
 
-describe("export v2 (objetos tipados) e import de v1", () => {
-  it("exporta documentos e BDD como objetos, schemaVersion 2", async () => {
+describe("formatos anteriores", () => {
+  it("exporta documentos e BDD como objetos, schemaVersion 3", async () => {
     const file = exportProject(await fullProject());
-    expect(file.schemaVersion).toBe(2);
+    expect(file.schemaVersion).toBe(3);
     expect(typeof file.artifacts[0]!.content).toBe("object");
     expect(typeof file.epics[0]!.bdd).toBe("object");
   });
@@ -166,5 +167,96 @@ describe("export v2 (objetos tipados) e import de v1", () => {
       epics: [],
     };
     expect(() => importProject(v1)).toThrow(InvalidExportError);
+  });
+
+  it("importa um arquivo v2", async () => {
+    const state = await fullProject();
+    const v2 = { ...JSON.parse(JSON.stringify(exportProject(state))), schemaVersion: 2 };
+    expect(importProject(v2, { preserveIds: true })).toEqual(state);
+  });
+});
+
+describe("v3: apoio à decisão, prioridades, andamento e origem", () => {
+  const support: DecisionSupport = {
+    decisions: [
+      {
+        id: "d1",
+        question: "Qual banco?",
+        state: "DECIDED",
+        chosenOptionId: "o1",
+        justification: "a equipe conhece",
+        decidedAt: "2026-12-23T10:00:00.000Z",
+        options: [
+          { id: "o1", label: "Postgres", origin: "USER", inMatrix: true },
+          {
+            id: "o2",
+            label: "SQLite",
+            origin: "AI",
+            inMatrix: true,
+            details: { pros: ["simples"], cons: [], assumptions: [] },
+          },
+        ],
+        criteria: [{ id: "c1", label: "Custo", weight: 50 }],
+        scores: [{ optionId: "o1", criterionId: "c1", value: 8, confirmed: true }],
+        rankingSnapshot: {
+          at: "2026-12-23T10:00:00.000Z",
+          criteria: [{ id: "c1", label: "Custo", weight: 50 }],
+          options: [{ id: "o1", label: "Postgres" }],
+          scores: [{ optionId: "o1", criterionId: "c1", value: 8, confirmed: true }],
+          ranking: [{ optionId: "o1", total: 8, position: 1 }],
+        },
+      },
+    ],
+    assumptions: [
+      {
+        id: "a1",
+        text: "até mil usuários",
+        state: "INVALIDATED",
+        reason: "o cliente disse dez mil",
+        origin: "AI",
+        artifact: "projectScope",
+        links: [{ decisionId: "d1" }, { artifact: "projectScope", quote: "mil", stale: true }],
+      },
+    ],
+    risks: [
+      { id: "r1", text: "atraso", probability: 2, impact: 3, state: "CONFIRMED", origin: "USER", response: "mitigate" },
+    ],
+  };
+  const withSupport = async () => {
+    const state = await fullProject();
+    state.support = structuredClone(support);
+    state.epics[0]!.priorities = [{ method: "RICE", fields: { reach: 10 } }];
+    Object.assign(state.epics[0]!.userStories[0]!, { priority: "must", progress: "DONE" });
+    return state;
+  };
+
+  it("volta tudo igual, com a origem", async () => {
+    const state = await withSupport();
+    const back = importProject(JSON.stringify(exportProject(state, "sofia")), { preserveIds: true });
+    expect(back).toEqual({ ...state, source: { app: "sofia", projectId: state.id } });
+  });
+
+  it("ids novos mantêm as ligações", async () => {
+    const { support: s } = viaFile(await withSupport());
+    const d = s!.decisions[0]!;
+    expect(d.id).not.toBe("d1");
+    expect(d.chosenOptionId).toBe(d.options[0]!.id);
+    expect(d.scores[0]).toMatchObject({ optionId: d.options[0]!.id, criterionId: d.criteria[0]!.id });
+    expect(d.rankingSnapshot!.ranking[0]!.optionId).toBe(d.options[0]!.id);
+    expect(s!.assumptions[0]!.links[0]!.decisionId).toBe(d.id);
+    expect(JSON.stringify(s)).not.toMatch(/"(d1|o1|o2|c1|a1|r1)"/);
+  });
+
+  it("rejeita ligação quebrada e campo desconhecido", async () => {
+    const file = () => withSupport().then((s) => JSON.parse(JSON.stringify(exportProject(s))));
+    const broken = await file();
+    broken.support.assumptions[0].links[0].decisionId = "outra";
+    expect(() => importProject(broken)).toThrow(/decisão que não existe/);
+    const choice = await file();
+    choice.support.decisions[0].chosenOptionId = "outra";
+    expect(() => importProject(choice)).toThrow(/não está entre as opções/);
+    const extra = await file();
+    extra.support.risks[0].apiKey = "x";
+    expect(() => importProject(extra)).toThrow(InvalidExportError);
   });
 });
