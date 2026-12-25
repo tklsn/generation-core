@@ -1,15 +1,10 @@
 import * as z from "zod";
 import { IncompleteResponseError, ResponseTruncatedError } from "../../../domain/errors.js";
+import { type Texts, textsWith } from "../../../prompts/texts.js";
 import { askModel, draftOf, generateFrom, truncate } from "./structured.js";
 import type { Generation } from "./types.js";
 
 const MAX_DRAFT_LENGTH = 1200;
-
-const USE_ALL_MATERIAL =
-  "Aproveite todas as decisões, regras, números e nomes que estão no material, inclusive os menos apoiados. " +
-  "Não invente o que contradiz o material.";
-
-const SHORTER = "Sua resposta anterior passou do limite de tamanho. Responda com menos itens e textos mais curtos.";
 
 /** Listas que alimentam o resto do projeto: o que faltar nelas não chega ao BDD nem às histórias. */
 const KEY_LISTS: Record<string, string> = {
@@ -31,12 +26,14 @@ const isBadResponse = (error: unknown) =>
 class DraftByField {
   private readonly draft: Record<string, unknown> = {};
   private readonly shape: Record<string, z.ZodType>;
+  private readonly texts: Texts;
 
   constructor(
     private readonly header: string,
     private readonly generation: Generation,
   ) {
     this.shape = (generation.artifact.schema as z.ZodObject<Record<string, z.ZodType>>).shape;
+    this.texts = textsWith(generation.texts);
   }
 
   async create(): Promise<unknown> {
@@ -51,14 +48,12 @@ class DraftByField {
   }
 
   private async fill(field: string): Promise<unknown> {
-    const alreadyFilled =
-      Object.keys(this.draft).length > 0
-        ? `Já preenchido: ${truncate(JSON.stringify(this.draft), MAX_DRAFT_LENGTH)}\n`
-        : "";
-    const request = `${alreadyFilled}Preencha somente o campo «${field}». ${USE_ALL_MATERIAL}`;
+    const filled =
+      Object.keys(this.draft).length > 0 ? truncate(JSON.stringify(this.draft), MAX_DRAFT_LENGTH) : undefined;
+    const request = this.texts.field({ field, filled });
     try {
       return await this.ask(field, request).catch((error) => {
-        if (error instanceof ResponseTruncatedError) return this.ask(field, `${request}\n${SHORTER}`);
+        if (error instanceof ResponseTruncatedError) return this.ask(field, `${request}\n${this.texts.shorter}`);
         throw error;
       });
     } catch (error) {
@@ -70,9 +65,7 @@ class DraftByField {
   /** Segunda pergunta sobre a lista. É um extra: se a resposta vier ruim, fica a lista que já existe. */
   private async addMissing(field: string, items: NamedItem[]): Promise<NamedItem[]> {
     const names = JSON.stringify(items.map((item) => item.name));
-    const request =
-      `Compare o material com a lista «${field}» abaixo. Liste somente itens novos, para o que está no material ` +
-      `e ainda não aparece na lista. Se nada faltar, repita o último item.\n${names}`;
+    const request = this.texts.missing({ field, names });
     const found = await this.ask(field, request).catch((error) => {
       if (isBadResponse(error)) return [];
       throw error;

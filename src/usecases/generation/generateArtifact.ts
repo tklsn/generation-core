@@ -1,14 +1,9 @@
 import type { z } from "zod";
-import {
-  type IncompleteResponseError,
-  MissingModelError,
-  type OutputIssue,
-  PromptNotFoundError,
-} from "../../domain/errors.js";
+import { type IncompleteResponseError, MissingModelError, type OutputIssue } from "../../domain/errors.js";
 import type { Usage } from "../../domain/generation/types.js";
 import type { PromptCatalog } from "../../ports/generation/PromptCatalog.js";
 import type { Provider } from "../../ports/generation/Provider.js";
-import { v2Catalog } from "../../prompts/index.js";
+import { requirePrompt } from "../../prompts/index.js";
 import { UseCase } from "../UseCase.js";
 import { addUsage, attemptUntilDone, type RetryOptions, safely } from "./attempts.js";
 import { generatorFor } from "./generators/profile.js";
@@ -57,9 +52,9 @@ const toolName = (promptRef: string) =>
 
 class GenerateArtifact<T> extends UseCase<ArtifactRequest<T>, ArtifactResult<T>> {
   async execute(request: ArtifactRequest<T>): Promise<ArtifactResult<T>> {
-    const { model, promptRef, prompts, maxRetries, retryDelayMs, onError, signal } = request;
+    const { model, promptRef, prompts, locale, maxRetries, retryDelayMs, onError, signal } = request;
     if (!model) throw new MissingModelError();
-    if (!prompts?.get(promptRef) && !v2Catalog.get(promptRef)) throw new PromptNotFoundError(promptRef);
+    requirePrompt({ promptRef }, locale, prompts);
 
     let total: Usage | undefined;
     const onUsage = (usage: Usage) => {

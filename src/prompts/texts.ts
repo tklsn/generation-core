@@ -19,7 +19,7 @@ export interface Texts {
   missing(input: { field: string; names: string }): string;
 }
 
-export const ptBR: Texts = {
+export const DEFAULT_TEXTS: Texts = {
   language: (language) => `Você deve retornar os resultados no seguinte idioma: ${language}`,
   detail:
     "Seja extremamente detalhado e completo em todos os campos. " +
@@ -42,3 +42,5 @@ export const ptBR: Texts = {
     `Compare o material com a lista «${field}» abaixo. Liste somente itens novos, para o que está no material ` +
     `e ainda não aparece na lista. Se nada faltar, repita o último item.\n${names}`,
 };
+
+export const textsWith = (custom?: Partial<Texts>): Texts => ({ ...DEFAULT_TEXTS, ...custom });

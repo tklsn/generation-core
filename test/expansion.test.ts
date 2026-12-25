@@ -1,15 +1,25 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
+  artifactToMarkdown,
   askModel,
+  DEFAULT_TEXTS,
+  type Generation,
   generateArtifact,
   generateFrom,
+  getPrompt,
   type MockCall,
   MockProvider,
   type OutputIssue,
   type PromptCatalog,
+  PromptLocaleNotAvailableError,
+  PromptNotFoundError,
+  ResponseTruncatedError,
   type TextFilter,
+  type Texts,
 } from "../src/index.js";
+import { requirePrompt } from "../src/prompts/index.js";
+import { generateByField } from "../src/usecases/generation/generators/compact.js";
 import { fastOpts, systemOf, toolName } from "./helpers.js";
 
 const prompts: PromptCatalog = { version: "app-1", get: () => ({ header: "Liste: %{context}%" }) };
@@ -151,5 +161,152 @@ describe("perfil do app", () => {
       ["total"],
       ["itens"],
     ]);
+  });
+});
+
+const english: Texts = {
+  language: (language) => `Answer in ${language}.`,
+  detail: "Be thorough.",
+  start: "Go.",
+  rejected: (reason) => `Rejected: ${reason}`,
+  repairRole: "You fix JSON.",
+  repair: ({ prompt, path, current = "absent" }) => `${prompt}\nFix ${path}. Current: ${current}`,
+  field: ({ field, filled = "nothing" }) => `Fill ${field}. Filled: ${filled}`,
+  shorter: "Be shorter.",
+  missing: ({ field, names }) => `Missing in ${field}? ${names}`,
+};
+
+const englishPrompts: PromptCatalog = {
+  get: (_key, locale) => (locale === "en-US" ? { header: "List: %{context}% %{general_instructions}%" } : undefined),
+};
+
+/** Falha se alguma mensagem levar um texto padrão do pacote. O motivo do erro continua em português. */
+function expectOnlyEnglish(provider: MockProvider) {
+  const sent = provider.calls.flatMap((call) => call.messages.map((message) => message.content)).join("\n");
+  const portuguese =
+    /Você|Sua resposta|Seja |Execute a|Preencha|Aproveite|Compare o|Já preenchido|O trecho|Valor atual|ausente/;
+  expect(sent.replace(/Rejected: .*/g, "")).not.toMatch(portuguese);
+}
+
+describe("textos e idioma", () => {
+  const options = { texts: english, locale: "en-US", language: "en", prompts: englishPrompts } as const;
+
+  it("no perfil default, todo texto enviado vem de `texts`", async () => {
+    let drafts = 0;
+    const provider = new MockProvider((call) => {
+      // A primeira tentativa não se conserta; a segunda recebe a correção e acerta.
+      if (toolName(call) === "corrigir_trecho") return "não é JSON";
+      return JSON.stringify({ total: 1, itens: [item(drafts++ === 0 ? "" : "a")] });
+    });
+    await generateArtifact({ ...request(provider), ...options });
+
+    const [draft, repair] = provider.calls;
+    expect(systemOf(draft!)).toBe("List: C Answer in en.");
+    expect(lastMessage(draft!)).toBe("Go.");
+    expect(systemOf(repair!)).toBe("You fix JSON.");
+    expect(lastMessage(repair!)).toBe('List: C Answer in en.\nFix itens[0]. Current: {"nome":"","notas":[]}');
+    expect(lastMessage(provider.calls.at(-1)!)).toContain("Rejected: ");
+    expectOnlyEnglish(provider);
+  });
+
+  it("no perfil compact, também os pedidos por campo, o mais curto e o do que falta", async () => {
+    let cut = false;
+    const provider = new MockProvider((call) => {
+      if (toolName(call) === "corrigir_trecho") return JSON.stringify({ value: 1 });
+      const asksEpics = "epics" in (call.tool!.parameters!.properties as object);
+      if (asksEpics) return JSON.stringify({ epics: [{ name: "a" }] });
+      if (cut) return "{}";
+      cut = true;
+      throw new ResponseTruncatedError();
+    });
+    await generateByField({
+      ...options,
+      artifact: {
+        promptRef: "sofia:starter:epic-map",
+        name: "lista",
+        description: "",
+        schema: z.object({ total: z.number(), epics: z.array(z.object({ name: z.string() })) }),
+        keyList: "epics",
+      },
+      context: "C",
+      model: "m",
+      provider,
+      onUsage: () => {},
+    });
+
+    const sent = provider.calls.map(lastMessage);
+    expect(sent[0]).toBe("Fill total. Filled: nothing");
+    expect(sent[1]).toBe("Fill total. Filled: nothing\nBe shorter.");
+    expect(sent[2]).toBe("Fill epics. Filled: nothing");
+    expect(sent[3]).toBe('Missing in epics? ["a"]');
+    expect(sent[4]).toContain("Fix total. Current: absent");
+    expectOnlyEnglish(provider);
+  });
+
+  it("o que `texts` não troca continua o do pacote", async () => {
+    const provider = new MockProvider();
+    await generateArtifact({ ...request(provider), texts: { start: "Vai." } });
+    expect(lastMessage(provider.calls[0]!)).toBe("Vai.");
+    expect(DEFAULT_TEXTS.start).toBe("Execute a tarefa descrita acima.");
+  });
+});
+
+describe("ordem de resolução do prompt", () => {
+  const key = "sofia:starter:epic-map";
+  const stepPrompt = { header: "DO PASSO: %{context}%" };
+  const appCatalog: PromptCatalog = { get: () => ({ header: "DO APP: %{context}%" }) };
+
+  async function sentPrompt(extra: Partial<Generation>, prompt?: { header: string }) {
+    const provider = new MockProvider();
+    const generate = generateFrom((header, generation) =>
+      askModel(generation, [{ role: "system", content: header }], generation.artifact.schema, {}),
+    );
+    await generate({
+      artifact: { promptRef: key, prompt, name: "lista", description: "", schema: ListSchema },
+      context: "C",
+      language: "pt-BR",
+      model: "m",
+      provider,
+      onUsage: () => {},
+      ...extra,
+    });
+    return systemOf(provider.calls[0]!);
+  }
+
+  it("catálogo do app, depois o texto do passo, depois o do pacote", async () => {
+    expect(await sentPrompt({ prompts: appCatalog }, stepPrompt)).toBe("DO APP: C");
+    expect(await sentPrompt({}, stepPrompt)).toBe("DO PASSO: C");
+    expect(await sentPrompt({})).toContain(DEFAULT_TEXTS.detail);
+    expect(await sentPrompt({ texts: { detail: "DETALHE" } })).toMatch(/\n\nDETALHE$/);
+  });
+
+  it("o texto do passo vale em qualquer idioma; o pacote só tem pt-BR", async () => {
+    expect(await sentPrompt({ locale: "en-US" }, stepPrompt)).toBe("DO PASSO: C");
+    await expect(sentPrompt({ locale: "en-US" })).rejects.toThrow(PromptLocaleNotAvailableError);
+    expect(() => getPrompt(key, {}, "en-US")).toThrow(PromptLocaleNotAvailableError);
+  });
+
+  it("requirePrompt confere antes de rodar", () => {
+    expect(() => requirePrompt({ promptRef: "app:nada" })).toThrow(PromptNotFoundError);
+    expect(() => requirePrompt({ promptRef: "app:nada", prompt: stepPrompt }, "en-US")).not.toThrow();
+    expect(() => requirePrompt({ promptRef: "app:nada" }, "en-US", appCatalog)).not.toThrow();
+  });
+
+  it("generateArtifact falha sem chamar o modelo quando não há prompt no idioma", async () => {
+    const provider = new MockProvider();
+    const result = generateArtifact({ ...request(provider), locale: "es", prompts: englishPrompts });
+    await expect(result).rejects.toThrow(PromptLocaleNotAvailableError);
+    expect(provider.calls).toHaveLength(0);
+  });
+});
+
+describe("rótulos do Markdown", () => {
+  it("os do app somam-se aos do pacote e podem trocá-los", () => {
+    const content = { personas: [{ name: "Ana", goals: ["g"] }], overview: "o", features: ["f"] };
+    const md = artifactToMarkdown(content, { personas: "Personas", goals: "Objetivos", overview: "Overview" });
+    expect(md).toContain("**Personas**");
+    expect(md).toContain("_Objetivos_");
+    expect(md).toContain("**Overview**");
+    expect(md).toContain("**Funcionalidades**");
   });
 });

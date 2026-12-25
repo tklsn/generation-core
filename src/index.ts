@@ -21,6 +21,8 @@ export {
   v2Catalog,
 } from "./prompts/index.js";
 export type { PromptCatalog } from "./ports/generation/PromptCatalog.js";
+export { DEFAULT_TEXTS } from "./prompts/texts.js";
+export type { Texts } from "./prompts/texts.js";
 export { askModel, generateFrom } from "./usecases/generation/generators/structured.js";
 export type {
   Generation,
