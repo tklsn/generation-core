@@ -321,3 +321,126 @@ describe("compatibilidade com modelos", () => {
     expect(seen).toHaveLength(3);
   });
 });
+
+describe("recuperação de erros", () => {
+  const encoder = new TextEncoder();
+  const errorResponse = (status: number, message: string) => Response.json({ error: { message } }, { status });
+
+  /** Stream com os textos dados; `broken` derruba a conexão no fim. */
+  function streamOf(texts: string[], { broken = false, finish = "stop" } = {}): Response {
+    const chunks = texts.map((content) => ({ choices: [{ delta: { content }, finish_reason: finish }] }));
+    const events = [...chunks.map((c) => JSON.stringify(c)), ...(broken ? [] : ["[DONE]"])];
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        const event = events.shift();
+        if (event) controller.enqueue(encoder.encode(`data: ${event}\n\n`));
+        else if (broken) controller.error(new Error("conexão caiu"));
+        else controller.close();
+      },
+    });
+    return new Response(body, { headers: { "content-type": "text/event-stream" } });
+  }
+
+  /** Responde cada pedido com `reply` e guarda os corpos em `seen`. */
+  function server(reply: (body: Record<string, any>, call: number) => Response) {
+    const seen: Record<string, any>[] = [];
+    const fetch = (async (_input: unknown, init?: RequestInit) => {
+      const body = JSON.parse(init?.body as string);
+      seen.push(body);
+      return reply(body, seen.length);
+    }) as typeof globalThis.fetch;
+    return { seen, fetch };
+  }
+
+  it("stream: repete a falha transitória antes do primeiro texto", async () => {
+    const { seen, fetch } = server((_, call) => (call === 1 ? errorResponse(503, "fora") : streamOf(["o", "i"])));
+    const partials: string[] = [];
+    const provider = createProvider({ provider: "ollama", fetch, retryDelayMs: 0 });
+    expect(await provider.chat(MESSAGES, "m", (p) => partials.push(p))).toBe("oi");
+    expect(partials).toEqual(["o", "oi"]);
+    expect(seen).toHaveLength(2);
+  });
+
+  it("stream: não repete depois de entregar texto", async () => {
+    const { seen, fetch } = server(() => streamOf(["parte"], { broken: true }));
+    const partials: string[] = [];
+    const provider = createProvider({ provider: "ollama", fetch, retryDelayMs: 0 });
+    await expect(provider.chat(MESSAGES, "m", (p) => partials.push(p))).rejects.toThrow();
+    expect(partials).toEqual(["parte"]);
+    expect(seen).toHaveLength(1);
+  });
+
+  it("stream: corte por tokens é erro só na saída estruturada", async () => {
+    const { fetch } = server(() => streamOf(['{"a":'], { finish: "length" }));
+    const provider = createProvider({ provider: "openai", apiKey: "k", fetch });
+    await expect(provider.chatWithTool(MESSAGES, "m", TOOL, () => {})).rejects.toThrow(ResponseTruncatedError);
+    expect(await provider.chat(MESSAGES, "m", () => {})).toBe('{"a":');
+  });
+
+  it("stream_options recusado sai do pedido e não volta para o mesmo modelo", async () => {
+    const { seen, fetch } = server((body) =>
+      body.stream_options ? errorResponse(400, "unknown field stream_options") : streamOf(["oi"]),
+    );
+    const provider = createProvider({ provider: "openrouter", apiKey: "k", fetch });
+    const chat = (model: string) =>
+      provider.chat(
+        MESSAGES,
+        model,
+        () => {},
+        () => {},
+      );
+    expect(await chat("m")).toBe("oi");
+    await chat("m");
+    await chat("outro");
+    expect(seen.map((b) => [b.model, "stream_options" in b])).toEqual([
+      ["m", true],
+      ["m", false],
+      ["m", false],
+      ["outro", true],
+      ["outro", false],
+    ]);
+  });
+
+  it("openai: sem structured outputs cai para tools e mantém os null", async () => {
+    const { seen, fetch } = server((body) =>
+      body.response_format
+        ? errorResponse(400, "response_format is not supported")
+        : Response.json({ choices: [{ finish_reason: "stop", message: toolCall('{"a":null}') }] }),
+    );
+    const provider = createProvider({ provider: "openai", apiKey: "k", fetch });
+    expect(await provider.chatWithTool(MESSAGES, "m", TOOL)).toBe('{"a":null}');
+    expect(seen.map((b) => b.tool_choice)).toEqual([undefined, "required"]);
+  });
+
+  it("local: envia o schema original e a amostragem de cada tipo de chamada", async () => {
+    const { seen, fetch } = server(() =>
+      Response.json({ choices: [{ finish_reason: "stop", message: { content: '{"a":null}' } }] }),
+    );
+    const provider = createProvider({ provider: "ollama", fetch });
+    expect(await provider.chatWithTool(MESSAGES, "m", TOOL)).toBe('{"a":null}');
+    await provider.chat(MESSAGES, "m");
+    expect(seen[0]!.response_format.json_schema.schema).toEqual(TOOL.parameters);
+    expect(seen.map((b) => [b.temperature, b.max_tokens])).toEqual([
+      [undefined, 2048],
+      [0.2, 2048],
+    ]);
+  });
+
+  it("timeout não é repetido e avisa o pipeline para não repetir", async () => {
+    let calls = 0;
+    const fetch = ((_input: unknown, init?: RequestInit) => {
+      calls++;
+      return new Promise((_, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal!.reason)));
+    }) as typeof globalThis.fetch;
+    const provider = new OpenAICompatibleProvider({
+      baseURL: "http://localhost/v1/",
+      apiKey: "k",
+      structuredMode: "tools",
+      timeoutMs: 5,
+      retryDelayMs: 0,
+      fetch,
+    });
+    await expect(provider.chat(MESSAGES, "m")).rejects.toMatchObject({ retryable: false });
+    expect(calls).toBe(1);
+  });
+});
