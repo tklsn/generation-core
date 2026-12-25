@@ -4,7 +4,7 @@ import type { PipelineState, Usage } from "../../../domain/generation/types.js";
 import type { PromptCatalog } from "../../../ports/generation/PromptCatalog.js";
 import type { Provider } from "../../../ports/generation/Provider.js";
 
-interface Generation {
+export interface Generation {
   state: PipelineState;
   step: Step;
   model: string;

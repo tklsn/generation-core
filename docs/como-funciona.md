@@ -44,7 +44,7 @@ src/
 │  └─ generators/           um gerador por perfil
 │     ├─ types.ts           contrato Generator
 │     ├─ structured.ts      perfil "default"
-│     └─ compact/           perfil "compact" (modelos minúsculos)
+│     └─ compact.ts         perfil "compact" (modelos locais pequenos)
 ├─ adapters/generation/     implementações dos contratos
 │  ├─ OpenAICompatibleProvider.ts   provedor para APIs no formato Chat Completions
 │  ├─ openai/               texto, mensagens e classificação de erros do provedor
@@ -107,10 +107,8 @@ A ordem é fixa: os 5 documentos, os épicos, **todo** o BDD, **todas** as hist�
 
 Cada passo recebe parte do que já foi gerado:
 
-- `"accumulated"` (padrão): o prompt original e todos os artefatos anteriores. É o comportamento do D.E.C.K.
-- `"previous"`: só o artefato imediatamente anterior. É o comportamento do sofia-engine, e gasta menos tokens.
-
-O perfil `compact` ignora esse modo (ver seção 7).
+- `"accumulated"` (padrão no perfil `default`): o prompt original e todos os artefatos anteriores. É o comportamento do D.E.C.K.
+- `"previous"` (padrão no perfil `compact`): só o artefato imediatamente anterior. É o comportamento do sofia-engine, e gasta menos tokens.
 
 ## 5. Executando o pipeline
 
@@ -174,61 +172,37 @@ Aceita outro `provider` em `options`, para trocar de modelo na retentativa.
 
 O erro leva o caminho do campo (`features[0].scenarios[0].then`), o que torna as mensagens e os reparos precisos.
 
-## 7. Perfil `compact`: modelos minúsculos
+## 7. Perfil `compact`: modelos locais pequenos
 
-`generators/compact/`. Medido com `granite4:350m` (350 milhões de parâmetros).
+`generators/compact.ts`. Medido com `ibm/granite-4-h-tiny`.
 
-**Problema.** Um modelo desse tamanho não preenche JSON Schema nem segue instruções longas: copia as descrições do schema, repete frases, desvia de assunto. Mas **imita bem um exemplo resolvido**.
+**Problema.** Um modelo pequeno se perde, ou passa do limite de tokens, ao preencher um artefato inteiro.
 
-**Solução.** Cada chamada é uma pergunta curta em texto puro (`provider.chat`), precedida de exemplos de **outro assunto**. O código monta o objeto tipado a partir das respostas.
+**Solução.** Uma chamada por campo de topo do schema (`overview`, depois `features`, depois `flows`…), com o mesmo prompt do perfil `default`. Cada pedido leva um resumo do que já foi preenchido. No fim, o objeto passa pelo mesmo `repair` da seção 6.
 
-### A pergunta
+`draftByField` monta o rascunho com três funções:
 
-Formato de brevidade, com campos fixos (como fraseologia de aviação):
+| Função       | Papel                                                                                                                          |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------ |
+| `ask`        | Uma chamada para um campo.                                                                                                     |
+| `fill`       | Pede o campo. Se a resposta for cortada, pede de novo, mais curta. Se vier ilegível, deixa o campo ausente e `repair` o refaz. |
+| `addMissing` | Segunda pergunta: o que está no material e não está na lista. Soma só itens com nome novo.                                     |
 
-```
-SIS: sistema de controle de gastos pessoais. ÁREA: Metas. LISTAR: funcionalidades. MÍNIMO: 3.
-```
+### Por que só o artefato anterior
 
-Medido: rendeu mais funcionalidades que frases completas (12,7 contra 9,3 em média) e foi um pouco mais rápido.
+Com todos os artefatos no contexto, o pedido dos épicos ocupou 8.089 dos 8.192 tokens com que o LM Studio carregou o modelo, e a resposta saiu cortada nas três tentativas. Com `contextMode: "previous"`, o mesmo pedido teve 1.541 tokens. O custo é que o briefing só chega ao primeiro documento; o resto do projeto depende do que ele registrou.
 
-### Os módulos
+### Por que a segunda pergunta
 
-| Arquivo        | Papel                                                                                          |
-| -------------- | ---------------------------------------------------------------------------------------------- |
-| `shots.ts`     | Os exemplos resolvidos de cada tipo de pergunta (`SHOTS`). Pares pergunta/resposta.            |
-| `text.ts`      | Leitura da resposta: `parseLines`, `key` (chave de repetição), `fresh`, `each`.                |
-| `writer.ts`    | `createWriter(say, state)`: monta a pergunta, manda com os exemplos, e expõe `items` e `text`. |
-| `documents.ts` | A "receita" de cada documento: que perguntas fazer e como montar o objeto.                     |
-| `epics.ts`     | BDD e histórias de um épico.                                                                   |
-| `index.ts`     | `generateCompact`: escolhe a receita, monta o objeto e o valida.                               |
+O BDD e as histórias só recebem a descrição do épico. Um fato do material que não entra na lista de épicos não volta mais. Por isso `addMissing` roda só nas duas listas que alimentam o resto (`KEY_LISTS`): as funcionalidades do primeiro documento e os épicos. São duas chamadas a mais por projeto.
 
-### Sem máximo, só piso
-
-`items(tópico, pergunta, min)` pede uma lista e **aceita tudo que o modelo der**. O `min` é só um piso: abaixo dele, pergunta de novo acrescentando `SEM REPETIR: a; b; c.` com o que já veio, e repete até o modelo não ter nada novo. Nenhum limite superior existe no código. O tamanho da lista que o modelo devolve acompanha o tamanho da lista no **exemplo** (exemplo longo rende lista longa).
-
-### Limpeza de respostas (`parseLines`)
-
-Cada linha da resposta é limpa (numeração, negrito, aspas) e descartada se for:
-
-- título terminado em `:`, ou recusa ("claro", "como uma IA", "I'm");
-- repetição de uma linha já vista, comparando por `key`: os radicais de 5 letras das palavras, sem acento nem ordem ("Relatório de gasto" = "Gastos: relatórios");
-- cópia de uma linha do próprio exemplo. Por isso os exemplos usam itens específicos do assunto deles, nada genérico como "Relatórios".
-
-O rótulo `SIS` é trocado por "sistema" na resposta: modelos pequenos o tratavam como nome do produto.
-
-### Receitas
-
-- **Funcionalidades:** pede áreas (mínimo 5), depois funcionalidades por área (mínimo 3), depois uma descrição por funcionalidade. Perguntar 10 de uma vez fazia o modelo girar em torno do mesmo item; por área dá variedade.
-- **Documentos:** reaproveitam as funcionalidades (`RF-1…`, prioridade por ordem de aparição), o resumo e as listas. O que o modelo não sabe decidir é preenchido pelo código (prioridade, categoria `qualidade`, tecnologia `"A definir"`, que o modelo inventava repetidamente).
-- **Épicos:** áreas viram épicos (mínimo 5), cada um com descrição e funcionalidades.
-- **BDD e histórias:** pedidos **por funcionalidade do épico**, não pelo épico inteiro. Pergunta estreita rende mais itens e o modelo desvia menos. Cada funcionalidade gera ações (cenários BDD) e desejos (histórias); cada desejo gera critérios e subtarefas.
-
-No fim, o objeto montado ainda passa por `validate` como no `default`.
+Ela é um extra: se a resposta vier ruim, fica a lista que já existe. As medições estão em [`benchmark.md`](benchmark.md).
 
 ### Limites
 
-Com 350M, o português tem erros, há ideias repetidas e às vezes sai do assunto. Revise antes de usar. O custo é alto em número de chamadas: um projeto completo faz centenas, ou mais de mil com um modelo grande sem teto.
+- Precisa de um modelo que preencha JSON Schema; os minúsculos (350M) não servem.
+- Um campo cortado duas vezes seguidas faz o passo inteiro recomeçar.
+- O material precisa caber no contexto do modelo.
 
 ## 8. Provedores
 
@@ -330,14 +304,14 @@ Para saber o gasto de uma execução, subtraia o total anterior.
 
 `pnpm test` roda tudo sem rede (provedores simulados). Arquivos em `test/`:
 
-| Arquivo                                                  | O que cobre                                                                     |
-| -------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| `machine.test.ts`                                        | transições de status                                                            |
-| `pipeline.test.ts`                                       | ordem, retomada, retentativas, reparo, perfil `compact` (piso sem teto, dedupe) |
-| `providers.test.ts`                                      | estratégias, adaptação ao servidor, streaming, recusa e corte                   |
-| `usage.test.ts`                                          | contagem de tokens e preservação no export                                      |
-| `flow.test.ts`                                           | fluxos completos do D.E.C.K e do Sofia, com export/import v1 e v2               |
-| `export.test.ts`                                         | exportação, importação, migração v1 → v2                                        |
-| `prompts.test.ts`, `markdown.test.ts`, `package.test.ts` | prompts, Markdown, pacote publicado                                             |
+| Arquivo                                                  | O que cobre                                                                                              |
+| -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `machine.test.ts`                                        | transições de status                                                                                     |
+| `pipeline.test.ts`                                       | ordem, retomada, retentativas, reparo, perfil `compact` (campo a campo, campo cortado, segunda pergunta) |
+| `providers.test.ts`                                      | estratégias, adaptação ao servidor, streaming, recusa e corte                                            |
+| `usage.test.ts`                                          | contagem de tokens e preservação no export                                                               |
+| `flow.test.ts`                                           | fluxos completos do D.E.C.K e do Sofia, com export/import v1 e v2                                        |
+| `export.test.ts`                                         | exportação, importação, migração v1 → v2                                                                 |
+| `prompts.test.ts`, `markdown.test.ts`, `package.test.ts` | prompts, Markdown, pacote publicado                                                                      |
 
 Para verificar tudo: `pnpm test`, `pnpm lint` (oxlint e `tsc --noEmit`) e `pnpm fmt:check`.

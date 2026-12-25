@@ -13,28 +13,25 @@ import {
   safely,
   sleep,
 } from "./attempts.js";
-import { generateCompact } from "./generators/compact/index.js";
+import { generateByField } from "./generators/compact.js";
 import { generateStructured } from "./generators/structured.js";
 
 export interface PipelineOptions {
   provider: Provider;
   /** Modelo a usar; se omitido, usa `state.model`. */
   model?: string;
-  /** Padrão: "accumulated" (D4). Não se aplica ao perfil "compact". */
+  /** Padrão: "accumulated" (D4); no perfil "compact", "previous". */
   contextMode?: ContextMode;
   /**
    * Texto somado ao fim do contexto de todos os passos (ex.: decisões e premissas registradas pelo usuário).
-   * Vai como está: quem chama escreve o enquadramento. Não é salvo no estado. Não se aplica ao perfil "compact".
+   * Vai como está: quem chama escreve o enquadramento. Não é salvo no estado.
    */
   extraContext?: string;
-  /**
-   * Prompts do app, procurados antes dos v1 do pacote (ex.: um catálogo guardado no servidor do app).
-   * Não se aplica ao perfil "compact", que não usa prompts.
-   */
+  /** Prompts do app, procurados antes dos v1 do pacote (ex.: um catálogo guardado no servidor do app). */
   prompts?: PromptCatalog;
   /**
-   * "compact" é para modelos minúsculos (ex.: granite 350M): perguntas curtas em texto puro, com exemplo,
-   * e o objeto montado em código. Usa só `provider.chat`. Padrão: "default" (saída estruturada).
+   * "compact" é para modelos locais pequenos: gera cada artefato campo a campo, com os mesmos prompts.
+   * Padrão: "default" (o artefato inteiro em uma chamada).
    */
   profile?: "default" | "compact";
   /** Retentativas por artefato, além da primeira tentativa. Padrão: 2. */
@@ -223,7 +220,10 @@ class Pipeline {
   }
 
   private generate(state: PipelineState, step: Step, model: string, feedback?: IncompleteResponseError) {
-    const generate = this.options.profile === "compact" ? generateCompact : generateStructured;
+    const compact = this.options.profile === "compact";
+    const generate = compact ? generateByField : generateStructured;
+    // Todos os artefatos anteriores juntos enchem o contexto de um modelo local.
+    const contextMode = this.options.contextMode ?? (compact ? "previous" : "accumulated");
     const extra = this.options.extraContext?.trim();
     return generate({
       state,
@@ -231,7 +231,7 @@ class Pipeline {
       model,
       feedback,
       provider: this.options.provider,
-      contextMode: this.options.contextMode,
+      contextMode,
       prompts: this.options.prompts,
       onUsage: (usage) => {
         state.usage = addUsage(state.usage, usage);

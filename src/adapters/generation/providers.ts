@@ -31,7 +31,7 @@ type Config = Pick<
 const LOCAL = {
   structuredMode: "json_schema" as const,
   sampling: { max_tokens: 2048 },
-  // Texto livre (perfil compact): com o padrão do servidor o granite desvia de idioma e de assunto.
+  // Texto livre (`chat`): com o padrão do servidor o granite desvia de idioma e de assunto.
   chatSampling: { temperature: 0.2, max_tokens: 2048 },
 };
 
