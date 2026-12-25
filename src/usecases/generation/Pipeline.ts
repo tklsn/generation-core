@@ -92,6 +92,8 @@ function resetDocumentsFrom(state: PipelineState, first: DocumentKind) {
 }
 
 function resetEpics(state: PipelineState) {
+  // Os épicos somem, e os erros deles também.
+  for (const step of listSteps(state)) if (step.epicId) delete state.errors[stepKey(step)];
   state.status.epics = transition(state.status.epics, "RESET");
   state.epics = [];
 }

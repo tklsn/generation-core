@@ -73,8 +73,14 @@ async function draftByField(header: string, { artifact, model, provider, onUsage
       throw error;
     });
     if (!isNamedList(found)) return items;
+    const all = [...items];
     const known = new Set(items.map(nameKey));
-    return [...items, ...found.filter((item) => !known.has(nameKey(item)))];
+    for (const item of found) {
+      if (known.has(nameKey(item))) continue;
+      known.add(nameKey(item));
+      all.push(item);
+    }
+    return all;
   };
 
   for (const field of Object.keys(shape)) {

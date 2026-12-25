@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { IncompleteResponseError, type OutputIssue } from "../../domain/errors.js";
-import { findJunk } from "../../json.js";
+import { dropCopies, findJunk } from "../../json.js";
 import { invalidResponse, issuesOf } from "../../ports/generation/structured.js";
 
 const MAX_REPAIR_ROUNDS = 3;
@@ -13,7 +13,7 @@ function validate<T>(schema: z.ZodType<T>, value: unknown): Validation<T> {
   const parsed = schema.safeParse(value);
   if (!parsed.success) return { ok: false, issues: issuesOf(parsed.error) };
   const junk = findJunk(parsed.data);
-  return junk ? { ok: false, issues: [junk] } : { ok: true, value: parsed.data };
+  return junk.length > 0 ? { ok: false, issues: junk } : { ok: true, value: parsed.data };
 }
 
 /** Menor trecho que dá para refazer sozinho: o item da lista (`features[0]`) ou o campo de topo (`overview`). */
@@ -77,6 +77,7 @@ function dropBrokenItems(schema: z.ZodType, value: unknown, units: BrokenUnit[])
  */
 export async function repair<T>(schema: z.ZodType<T>, value: unknown, redo: Redo): Promise<T> {
   for (let round = 1; ; round++) {
+    value = dropCopies(value);
     const result = validate(schema, value);
     if (result.ok) return result.value;
     const { issues } = result;
@@ -90,7 +91,7 @@ export async function repair<T>(schema: z.ZodType<T>, value: unknown, redo: Redo
       const sub = schemaAt(schema, unit.path);
       if (!sub) throw error(issues, value);
       try {
-        const redone = validate(sub, await redo(sub, unit.path, read(value, unit.path), unit.issues));
+        const redone = validate(sub, dropCopies(await redo(sub, unit.path, read(value, unit.path), unit.issues)));
         if (redone.ok) write(value, unit.path, redone.value);
       } catch (e) {
         // Resposta ruim também no reparo: o trecho fica para a próxima rodada.

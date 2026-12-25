@@ -165,7 +165,7 @@ Aceita outro `provider` em `options`, para trocar de modelo na retentativa.
 3. **Validação.** `validate` roda o zod (forma, campos vazios) e depois `findJunk` (`json.ts`), que detecta:
    - texto copiado do molde do prompt (`<descrição>`, ou só "benefício");
    - palavra repetida em loop ("etc etc etc etc");
-   - o mesmo item repetido três vezes ou mais numa lista.
+   - uma lista que só repete o mesmo item. Se ela tem outros itens, as cópias (três ou mais) são descartadas sem perguntar ao modelo.
 4. **Reparo progressivo** (`repair`, em `validate.ts`). Se há campos ruins, **só eles** são refeitos:
    - acha o menor trecho refazível: um item de lista (`features[2]`) ou um campo de topo (`overview`);
    - pede ao modelo só aquele trecho (tool `corrigir_trecho`), com o valor atual e o motivo;
@@ -315,6 +315,7 @@ Para saber o gasto de uma execução, subtraia o total anterior.
 | `usage.test.ts`                                          | contagem de tokens e preservação no export                                                               |
 | `flow.test.ts`                                           | fluxos completos do D.E.C.K e do Sofia, com export/import v1 e v2                                        |
 | `export.test.ts`                                         | exportação, importação, migração v1 → v2                                                                 |
+| `repair.test.ts`                                         | reparo de listas, leitura da resposta, modo estrito                                                      |
 | `prompts.test.ts`, `markdown.test.ts`, `package.test.ts` | prompts, Markdown, pacote publicado                                                                      |
 
 Para verificar tudo: `pnpm test`, `pnpm lint` (oxlint e `tsc --noEmit`) e `pnpm fmt:check`.

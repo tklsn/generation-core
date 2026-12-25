@@ -88,11 +88,11 @@ function reportUsage(usage: OpenAI.CompletionUsage | null | undefined, onUsage: 
 }
 
 /** O JSON da resposta; sem JSON, devolve o texto como veio e quem chama decide. */
-function structuredResult(text: string, strategy: Strategy): string {
+function structuredResult(text: string, strategy: Strategy, tool: FunctionDefinition): string {
   const json = extractJson(text);
   if (!json) return text;
   // No modo estrito todo campo é obrigatório, e o modelo preenche os opcionais com null.
-  return strategy === "strictSchema" ? JSON.stringify(stripNulls(JSON.parse(json))) : json;
+  return strategy === "strictSchema" ? JSON.stringify(stripNulls(JSON.parse(json), tool.parameters)) : json;
 }
 
 /**
@@ -159,7 +159,7 @@ export class OpenAICompatibleProvider implements Provider {
       try {
         const text = await this.ask(name, buildParams, { structured: true, onChunk, onUsage });
         memory.strategyIndex = i;
-        return structuredResult(text, strategy);
+        return structuredResult(text, strategy, tool);
       } catch (error) {
         if (!isRejectedRequest(error)) throw error;
         firstError ??= error;
@@ -280,10 +280,14 @@ export class OpenAICompatibleProvider implements Provider {
         this.requestOptions,
       );
       const reply = { toolArguments: "", content: "", refusal: "", finishReason: undefined as Reply["finishReason"] };
+      let firstCall: number | undefined;
       for await (const chunk of stopWhenIdle(stream, this.requestOptions.timeout)) {
         reportUsage(chunk.usage, onUsage);
         const choice = chunk.choices[0];
-        const argumentsPiece = choice?.delta?.tool_calls?.[0]?.function?.arguments ?? "";
+        // Só a primeira tool call vale, como sem stream; juntar duas daria um JSON inválido.
+        const toolCalls = choice?.delta?.tool_calls ?? [];
+        firstCall ??= toolCalls[0]?.index;
+        const argumentsPiece = toolCalls.find((call) => call.index === firstCall)?.function?.arguments ?? "";
         const contentPiece = choice?.delta?.content ?? "";
         reply.finishReason = choice?.finish_reason ?? reply.finishReason;
         reply.refusal += choice?.delta?.refusal ?? "";
