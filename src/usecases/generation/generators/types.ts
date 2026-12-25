@@ -1,16 +1,18 @@
 import type { IncompleteResponseError } from "../../../domain/errors.js";
-import type { ContextMode, Step } from "../../../domain/generation/steps.js";
-import type { PipelineState, Usage } from "../../../domain/generation/types.js";
+import type { ArtifactSpec } from "../../../domain/generation/steps.js";
+import type { Usage } from "../../../domain/generation/types.js";
 import type { PromptCatalog } from "../../../ports/generation/PromptCatalog.js";
 import type { Provider } from "../../../ports/generation/Provider.js";
 
-interface Generation {
-  state: PipelineState;
-  step: Step;
+export interface Generation {
+  artifact: ArtifactSpec;
+  /** Material do pedido; entra no prompt no lugar de `%{context}%`. */
+  context: string;
+  /** Idioma de saída. */
+  language: string;
   model: string;
   provider: Provider;
   onUsage: (usage: Usage) => void;
-  contextMode?: ContextMode;
   prompts?: PromptCatalog;
   params?: Record<string, string>;
   onProgress?: (partial: string) => void;

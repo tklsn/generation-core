@@ -19,6 +19,7 @@ export type { ArtifactRequest, ArtifactResult } from "./usecases/generation/gene
 export { DOCUMENT_KINDS, DOCUMENT_STEPS } from "./domain/generation/steps.js";
 export type { ContextMode } from "./domain/generation/steps.js";
 export { createState, retryArtifact, runPipeline } from "./usecases/generation/Pipeline.js";
-export type { AttemptError, CreateStateInput, PipelineOptions } from "./usecases/generation/Pipeline.js";
+export type { CreateStateInput, PipelineOptions } from "./usecases/generation/Pipeline.js";
+export type { AttemptError } from "./usecases/generation/attempts.js";
 export * from "./export/index.js";
 export { artifactToMarkdown, FIELD_LABELS } from "./markdown.js";

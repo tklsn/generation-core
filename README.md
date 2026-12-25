@@ -13,11 +13,11 @@ O pacote **não** acessa banco, IndexedDB, Electron nem DOM. Ele recebe um prove
 Explicação completa da arquitetura, dos perfis e dos provedores: [docs/como-funciona.md](docs/como-funciona.md).
 
 - **Estado** (`PipelineState`): um objeto simples com os documentos, os épicos (com histórias e BDD), o status de cada artefato e o último erro. O pacote o altera no lugar e chama `onChange(state)` a cada mudança. É onde você persiste.
-- **`runPipeline(state, opts)`** roda ou continua: pula o que está em `SUCCESS` e tenta de novo o que falhou. Cada artefato tem 1 + 2 tentativas. Se um documento falhar, o pipeline para (`status = FAILURE`, motivo em `state.errors`). Falha de artefato **não lança**; só erro de uso (ex.: sem modelo).
+- **`runPipeline(state, opts)`** roda ou continua: pula o que está em `SUCCESS` e tenta de novo o que falhou. Cada artefato tem 1 + 2 tentativas; pedido recusado (4xx, menos 408 e 429) e timeout não são repetidos. Se um documento falhar, o pipeline para (`status = FAILURE`, motivo em `state.errors`). Falha de artefato **não lança**; só erro de uso (ex.: sem modelo) ou erro lançado pelo seu `onChange`.
 - **`retryArtifact(state, opts, kind, epicId?)`** refaz um artefato reaproveitando o que veio antes. Refazer um documento apaga os seguintes e os épicos; `userStories` e `bdd` refazem só aquele artefato (num épico ou em todos). Passe outro `provider` para trocar de provedor.
-- **Saída estruturada**: cada provedor começa no seu modo (`response_format` json_schema ou function calling sem chamadas em paralelo). Se o servidor recusar o pedido, cai para tool com `tool_choice: "auto"` e, por último, para o schema escrito na mensagem. Recusa e corte por tokens viram `ModelRefusalError` e `ResponseTruncatedError`. Vale para APIs compatíveis com Chat Completions.
-- **Máquina de estados** (`src/domain/generation/machine.ts`): `START`, `SUCCEED`, `FAIL` e `RESET` são as únicas mudanças de status. Ordem: documentos, épicos, todo o BDD, todas as histórias.
-- **Onde fica cada coisa:** `src/usecases/generation/Pipeline.ts` cuida só de ordem, retentativas e estado. Quem gera o conteúdo é um _gerador_ por perfil, em `generators/` (`structured.ts` para `default`, `compact/` para `compact`). O provedor OpenAI e compatíveis está em `src/adapters/generation/` (a classe) e `openai/` (texto, mensagens e classificação de erros). Provedor novo = implementar `Provider`; perfil novo = um `Generator`.
+- **Saída estruturada**: cada provedor começa no seu modo (`response_format` json_schema ou function calling sem chamadas em paralelo). Se o servidor recusar o pedido, cai para tool com `tool_choice: "auto"` e, por último, para o schema escrito na mensagem. O formato que funcionou fica guardado por modelo, enquanto o provedor existir. Recusa e corte por tokens viram `ModelRefusalError` e `ResponseTruncatedError`. Vale para APIs compatíveis com Chat Completions.
+- **Máquina de estados** (`src/domain/generation/machine.ts`): `START`, `SUCCEED`, `FAIL` e `RESET` são as únicas mudanças de status. Ordem: documentos, épicos, todo o BDD, todas as histórias. Com `concurrency` maior que 1, as histórias de um épico esperam só o BDD dele.
+- **Onde fica cada coisa:** `src/usecases/generation/Pipeline.ts` cuida só de ordem, retentativas e estado. Quem gera o conteúdo é um _gerador_ por perfil, em `generators/` (`structured.ts` para `default`, `compact.ts` para `compact`). O provedor OpenAI e compatíveis está em `src/adapters/generation/` (a classe) e `openai/` (texto, mensagens e classificação de erros). Provedor novo = implementar `Provider`; perfil novo = um `Generator`.
 
 ```ts
 import {
@@ -43,6 +43,8 @@ await runPipeline(state, {
   contextMode: "accumulated", // ou "previous" (ver abaixo)
   onChange: (s) => save(s), // persistência é sua
   onProgress: (kind, partial, epicId) => {}, // texto parcial (streaming)
+  onError: ({ key, attempt, willRetry, error }) => {}, // cada tentativa que falha
+  concurrency: 4, // épicos em paralelo; em servidor local, deixe 1
 });
 
 // algo falhou? corrija o provedor/modelo e refaça só o que falhou
@@ -52,88 +54,38 @@ const file = exportProject(state); // JSON versionado (schemaVersion 3; importa 
 const copy = importProject(file); // ids novos; { preserveIds: true } mantém os ids
 ```
 
-### Perfil `compact` (modelos pequenos e locais)
+Erro lançado por `onProgress` ou `onError` vai para o console e não derruba a geração.
 
-Passe `profile: "compact"` em `runPipeline`/`retryArtifact`. Sem ele, vale o perfil `default`, com saída estruturada.
+### Perfis
+
+| Perfil             | Como pede                         | Quando usar                                   |
+| ------------------ | --------------------------------- | --------------------------------------------- |
+| `default` (padrão) | o artefato inteiro em uma chamada | provedor remoto, ou modelo local que dê conta |
+| `compact`          | um campo por chamada              | modelo local pequeno, ou com contexto pequeno |
+
+Num modelo remoto, o `compact` gasta mais sem ganho claro: no `gpt-6-luna`, cerca de 4 vezes mais tokens de entrada. Medições em [docs/benchmark.md](docs/benchmark.md).
+
+### Perfil `compact`
+
+Passe `profile: "compact"` em `runPipeline`/`retryArtifact`:
 
 ```ts
-const provider = createProvider({ provider: "ollama" });
-await runPipeline(state, { provider, model: "granite4:350m", profile: "compact" });
+const provider = createProvider({ provider: "lmstudio" });
+await runPipeline(state, { provider, model: "ibm/granite-4-h-tiny", profile: "compact" });
 ```
 
-Um modelo minúsculo não preenche um JSON Schema nem segue instrução longa, mas imita bem um exemplo resolvido. Por isso, nesse perfil (`src/usecases/generation/generators/compact/`), cada chamada é uma pergunta curta em texto puro (`provider.chat`) e o código monta o objeto tipado.
+Um modelo pequeno se perde, ou passa do limite de tokens, ao preencher um artefato inteiro. Nesse perfil (`generators/compact.ts`), cada chamada pede **um campo** do artefato, com os mesmos prompts e schemas do `default`. Por isso `contextMode`, `extraContext`, `prompts` e `concurrency` também valem aqui.
 
-**Formato das perguntas.** Campos fixos, no estilo da fraseologia de aviação, sempre precedidos de um exemplo de outro assunto:
-
-```
-SIS: sistema de biblioteca. ÁREA: Empréstimos. LISTAR: funcionalidades. MÍNIMO: 3.
-1. Empréstimo com leitura de código de barras
-2. Aviso de atraso por e-mail
-…
-SIS: sistema de controle de gastos pessoais. ÁREA: Metas mensais. LISTAR: funcionalidades. MÍNIMO: 3.
-```
-
-O modelo tende a devolver uma lista do mesmo tamanho da lista do exemplo.
-
-**Quantidade.** Não há máximo: fica tudo o que o modelo listar, menos os repetidos. O código só define um mínimo por lista (ex.: 5 áreas, 3 funcionalidades por área); abaixo dele, pede mais até não vir nada novo. BDD e histórias são gerados para cada funcionalidade de cada épico, então o número de chamadas (e o tempo e o custo) cresce com o que o modelo lista. Um modelo grande gera centenas de histórias. A remoção de repetidos vale dentro de cada épico, não entre épicos.
-
-**O que o código preenche, não o modelo:** ids, títulos de seção, prioridade (pela ordem em que os itens vieram), tecnologia dos componentes (`"A definir"`), o "dado" do BDD e a frase "Como usuário, quero…". Escopo e requisitos funcionais reaproveitam as funcionalidades do primeiro documento.
+- **Aproveitar o material:** o pedido manda usar todas as decisões, regras, números e nomes. Depois das funcionalidades e dos épicos, uma segunda pergunta busca o que faltou, e só entra o que é novo.
+- **Contexto menor:** cada passo recebe só o artefato anterior (`contextMode: "previous"`), porque todos juntos enchem o contexto de um modelo local. Se o seu comporta mais, passe `contextMode: "accumulated"`.
+- **Campo cortado** pelo limite de tokens é refeito sozinho, com um pedido de resposta mais curta.
+- `onProgress` emite o texto de um campo por vez, não o artefato inteiro.
 
 **Limites:**
 
-- As perguntas e os exemplos são em pt-BR; para outro `language`, o pedido de idioma vai no fim da pergunta.
-- `onProgress` não emite texto parcial e `contextMode` não se aplica.
-- Com 350M, o texto tem erros de português, ideias repetidas e, às vezes, sai do assunto. Revise antes de usar.
-
-#### Medições
-
-Ideia: "app de controle de gastos pessoais com metas mensais e relatórios". Uma execução por linha; os números variam entre execuções.
-
-| Modelo                   | Épicos | Histórias | Cenários BDD | Texto (caracteres) | Tempo   |
-| ------------------------ | ------ | --------- | ------------ | ------------------ | ------- |
-| `granite4:350m` (Ollama) | 5      | 70        | 64           | 59 mil             | ~3 min  |
-| `gpt-5.4-mini` (OpenAI)  | 9      | 366       | 274          | 361 mil            | ~17 min |
-
-Formato de campos fixos contra frases completas, com `granite4:350m` (3 ideias, 2 rodadas cada, antes da remoção do máximo): 12,7 contra 9,3 funcionalidades em média e 75 s contra 86 s, com número de épicos, de histórias e taxa de repetição equivalentes.
-
-#### Modelos no LM Studio
-
-Mesma ideia, com `reasoning_effort: "none"`, uma máquina na rede local e limite de 20 minutos por modelo. Histórias e cenários foram gerados **apenas para o primeiro épico**, por isso não se comparam com a tabela anterior.
-
-| Modelo                                          | Resultado                  | Tempo  | Funcionalidades | Épicos | Histórias | Cenários BDD | Texto (caracteres) |
-| ----------------------------------------------- | -------------------------- | ------ | --------------- | ------ | --------- | ------------ | ------------------ |
-| `ibm/granite-4-h-tiny`                          | completo                   | 6 min  | 35              | 9      | 41        | 24           | 68 mil             |
-| `google/gemma-4-e4b`                            | completo                   | 20 min | 38              | 9      | 31        | 20           | 92 mil             |
-| `qwen/qwen3.5-9b`                               | completo                   | 20 min | 27              | 9      | 17        | 9            | 55 mil             |
-| `deepseek-v4-pro-qwen3.5-9b-uncensored-heretic` | parou antes das histórias  | 20 min | 27              | 9      | 0         | 9            | 44 mil             |
-| `prism-ml/bonsai-27b`                           | parou antes dos épicos     | 20 min | 29              | 0      | 0         | 0            | 34 mil             |
-| `deepseek/deepseek-r1-0528-qwen3-8b`            | nenhum documento concluído | 20 min | 0               | 0      | 0         | 0            | —                  |
-| `microsoft/phi-4-mini-reasoning`                | nenhum documento concluído | 20 min | 0               | 0      | 0         | 0            | —                  |
-
-Para este perfil, `ibm/granite-4-h-tiny` foi a melhor escolha: terminou em menos de um terço do tempo dos outros modelos que completaram. Numa leitura por amostragem, `qwen3.5-9b` e `gemma-4-e4b` trouxeram detalhes mais concretos (nomes de bancos, formatos de arquivo), mas `gemma-4-e4b` tende a títulos de cenário longos. Os dois modelos só de raciocínio não são utilizáveis aqui.
-
-#### Modelos da OpenAI com máximo de itens
-
-Medição feita em uma versão anterior do perfil `compact`, que ainda limitava a quantidade: todos entregaram 15 funcionalidades, 5 épicos, 25 histórias e 15 cenários. Serve para comparar tempo e estilo, não volume. Rodadas em paralelo.
-
-| Modelo         | Tempo | Texto (caracteres) | Observação                                          |
-| -------------- | ----- | ------------------ | --------------------------------------------------- |
-| `gpt-5.4-mini` | 111 s | 36 mil             | melhor texto: específico, conciso, critérios claros |
-| `gpt-5.4-nano` | 121 s | 48 mil             | bom, mais prolixo                                   |
-| `gpt-4o-mini`  | 176 s | 53 mil             | bom, com um ou outro erro de português              |
-| `gpt-5-nano`   | 473 s | 69 mil             | frases enormes e lento                              |
-
-#### Perfil `default`, para comparação
-
-Mesma ideia, com saída estruturada.
-
-| Modelo          | Resultado                               | Épicos | Histórias | Texto (caracteres) | Tempo  |
-| --------------- | --------------------------------------- | ------ | --------- | ------------------ | ------ |
-| `gpt-4o-mini`   | completo                                | 8      | 50        | 96 mil             | 232 s  |
-| `gpt-5.4-mini`  | completo                                | 12     | 215       | 1,1 milhão         | 971 s  |
-| `gpt-5.4-nano`  | completo                                | 13     | 179       | 978 mil            | 1464 s |
-| `gpt-5-nano`    | completo                                | 12     | 146       | 344 mil            | 1729 s |
-| `granite4:350m` | falhou (resposta em repetição, cortada) | —      | —         | —                  | 182 s  |
+- Precisa de um modelo que preencha JSON Schema. Os minúsculos, como `granite4:350m`, deixaram de ser suportados.
+- O material precisa caber no contexto do modelo: nada é cortado nem resumido.
+- Modelo pequeno ainda perde parte do material no caminho até os épicos. Revise antes de usar.
 
 ### LM Studio em outra máquina
 
@@ -143,7 +95,7 @@ Ative "Serve on Local Network" no LM Studio e passe o endereço:
 const provider = createProvider({ provider: "lmstudio", baseURL: "http://192.168.0.10:1234/v1/" });
 ```
 
-Modelos com raciocínio ficam várias vezes mais lentos, e o perfil `compact` faz centenas de chamadas. Em `qwen3.5-9b` e `gemma-4-e4b`, `reasoning_effort: "none"` desligou o raciocínio. O pacote não envia esse campo; dá para acrescentá-lo pelo `fetch`:
+Modelos com raciocínio ficam várias vezes mais lentos e podem gastar o limite de tokens pensando, sem responder. Em `qwen3.5-9b`, `reasoning_effort: "none"` desligou o raciocínio; em `gemma-4-e4b`, no teste mais recente, não desligou. O pacote não envia esse campo; dá para acrescentá-lo pelo `fetch`:
 
 ```ts
 const provider = createProvider({
@@ -174,7 +126,7 @@ await runPipeline(state, {
 
 ### Proteções contra respostas ruins
 
-- No perfil `default`, respostas com molde copiado ("benefício", "condição"), palavra em loop ou item repetido são rejeitadas, e a retentativa devolve ao modelo a resposta ruim com o motivo.
+- Respostas com molde copiado ("benefício", "condição"), palavra em loop ou item repetido são rejeitadas nos dois perfis. Só o trecho ruim é pedido de novo, com o motivo.
 - `ollama` e `lmstudio` enviam `max_tokens: 2048`; sem isso, um modelo em loop só para no timeout de 10 min.
 - Em texto livre (`chat`), `ollama` e `lmstudio` usam `temperature: 0.2`. Na saída estruturada, temperatura baixa e `frequency_penalty` fizeram o `granite4:350m` entrar em loop, então vale o padrão do servidor.
 
@@ -196,18 +148,18 @@ O texto parcial do streaming (`onProgress`) continua sendo string e não deve se
 
 ### `contextMode` (D4)
 
-- `accumulated` (padrão, como o D.E.C.K): cada passo recebe o prompt e todos os artefatos anteriores.
-- `previous` (como o `sofia-engine` hoje): cada passo recebe só o artefato anterior.
+- `accumulated` (padrão no perfil `default`, como o D.E.C.K): cada passo recebe o prompt e todos os artefatos anteriores.
+- `previous` (padrão no perfil `compact`, e como o `sofia-engine` hoje): cada passo recebe só o artefato anterior.
 
 ### `concurrency`
 
-Quantos passos de épico (BDD e histórias) rodam ao mesmo tempo, em `runPipeline` e `retryArtifact`. O padrão é 1. Com um provedor remoto, `concurrency: 4` encurta bastante projetos com muitos épicos. Os documentos e a lista de épicos continuam em série, e as histórias de um épico sempre esperam o BDD dele.
+Quantos passos de épico (BDD e histórias) rodam ao mesmo tempo, em `runPipeline` e `retryArtifact`. O padrão é 1. Com um provedor remoto, `concurrency: 4` encurta bastante projetos com muitos épicos: no `gpt-6-luna`, o BDD e as histórias de 4 épicos levaram 127 s, contra 504 s em série (uma execução de cada). Os documentos e a lista de épicos continuam em série, e as histórias de um épico sempre esperam o BDD dele.
 
 Um valor alto pode esbarrar no limite de requisições do provedor (erro 429). Servidor local costuma atender um pedido por vez: deixe em 1. Com mais de 1, `onProgress` intercala textos de épicos diferentes; use o `epicId` para separá-los.
 
 ### `extraContext`
 
-Texto somado ao fim do contexto de todos os passos, em `runPipeline` e `retryArtifact`. Serve para o que vive fora do projeto, como decisões e premissas que o usuário registrou. O texto vai como está: quem chama escreve o enquadramento (por exemplo, dizer que é material de referência). Ele não é salvo no estado nem exportado. Texto vazio não muda nada. Não se aplica ao perfil `compact`.
+Texto somado ao fim do contexto de todos os passos, em `runPipeline` e `retryArtifact`. Serve para o que vive fora do projeto, como decisões e premissas que o usuário registrou. O texto vai como está: quem chama escreve o enquadramento (por exemplo, dizer que é material de referência). Ele não é salvo no estado nem exportado. Texto vazio não muda nada.
 
 ```ts
 await retryArtifact(
@@ -245,7 +197,7 @@ const { value, usage } = await generateArtifact({
 });
 ```
 
-Prompt que não está no catálogo nem no v1 lança `PromptNotFoundError` antes de chamar o modelo. O perfil `compact` não usa prompts, então ignora o catálogo. A versão gravada no export (`generation.promptsVersion`) continua sendo a do v1.
+Prompt que não está no catálogo nem no v1 lança `PromptNotFoundError` antes de chamar o modelo. A versão gravada no export (`generation.promptsVersion`) continua sendo a do v1.
 
 ### Idioma
 

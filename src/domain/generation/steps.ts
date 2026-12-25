@@ -1,6 +1,14 @@
 import type { z } from "zod";
 import { type Bdd, type EpicList, OUTPUTS, type StoryList } from "./schemas.js";
-import type { AIStatus, ArtifactKind, DocumentKind, Epic, PipelineState, UserStory } from "./types.js";
+import {
+  type AIStatus,
+  type ArtifactKind,
+  DOCUMENT_KIND_VALUES,
+  type DocumentKind,
+  type Epic,
+  type PipelineState,
+  type UserStory,
+} from "./types.js";
 
 /**
  * Como cada passo monta o contexto (D4):
@@ -18,39 +26,19 @@ interface DocumentStep {
   previous: DocumentInput[];
 }
 
+const DOCUMENT_PROMPTS: Record<DocumentKind, string> = {
+  expandedPrompt: "sofia:starter:expand-prompt",
+  requirementDocument: "sofia:starter:requirement-document",
+  projectPlan: "sofia:starter:project-plan",
+  projectScope: "sofia:starter:project-scope",
+  projectArchitecture: "sofia:starter:project-architecture",
+};
+
 /** Ordem de geração dos documentos. Fonte: deck/.../ArtifactEngineAdapter.ts e sofia-engine/.../ArtifactEngineAdapter.ts */
-export const DOCUMENT_STEPS: DocumentStep[] = [
-  {
-    kind: "expandedPrompt",
-    promptRef: "sofia:starter:expand-prompt",
-    accumulated: ["prompt"],
-    previous: ["prompt"],
-  },
-  {
-    kind: "requirementDocument",
-    promptRef: "sofia:starter:requirement-document",
-    accumulated: ["prompt", "expandedPrompt"],
-    previous: ["expandedPrompt"],
-  },
-  {
-    kind: "projectPlan",
-    promptRef: "sofia:starter:project-plan",
-    accumulated: ["prompt", "expandedPrompt", "requirementDocument"],
-    previous: ["requirementDocument"],
-  },
-  {
-    kind: "projectScope",
-    promptRef: "sofia:starter:project-scope",
-    accumulated: ["prompt", "expandedPrompt", "requirementDocument", "projectPlan"],
-    previous: ["projectPlan"],
-  },
-  {
-    kind: "projectArchitecture",
-    promptRef: "sofia:starter:project-architecture",
-    accumulated: ["prompt", "expandedPrompt", "requirementDocument", "projectPlan", "projectScope"],
-    previous: ["projectScope"],
-  },
-];
+export const DOCUMENT_STEPS: DocumentStep[] = DOCUMENT_KIND_VALUES.map((kind, i) => {
+  const before: DocumentInput[] = ["prompt", ...DOCUMENT_KIND_VALUES.slice(0, i)];
+  return { kind, promptRef: DOCUMENT_PROMPTS[kind], accumulated: before, previous: before.slice(-1) };
+});
 
 export const DOCUMENT_KINDS = DOCUMENT_STEPS.map((s) => s.kind);
 
@@ -74,15 +62,19 @@ const BDD_STEP = {
   previous: ["description"] as EpicInput[],
 };
 
-/** Um passo executável do pipeline. Sem `epicId`, é do projeto: se falhar, o pipeline para. */
-export interface Step {
-  kind: ArtifactKind;
-  epicId?: string;
-  statuses: Partial<Record<ArtifactKind, AIStatus>>;
+/** O que pedir ao modelo: o prompt, a tool e o formato da saída. */
+export interface ArtifactSpec {
   promptRef: string;
   name: string;
   description: string;
   schema: z.ZodType;
+}
+
+/** Um passo executável do pipeline. Sem `epicId`, é do projeto: se falhar, o pipeline para. */
+export interface Step extends ArtifactSpec {
+  kind: ArtifactKind;
+  epicId?: string;
+  statuses: Partial<Record<ArtifactKind, AIStatus>>;
   context: (mode: ContextMode) => string;
   save: (value: unknown) => void;
 }
@@ -95,7 +87,7 @@ function contextPart(value: unknown): unknown {
   return value;
 }
 
-function joinContext(parts: unknown[]): string {
+export function joinContext(parts: unknown[]): string {
   return parts.map(contextPart).filter(Boolean).join("\n\n");
 }
 

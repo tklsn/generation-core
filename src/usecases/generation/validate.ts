@@ -9,7 +9,7 @@ type Path = (string | number)[];
 
 type Validation<T> = { ok: true; value: T } | { ok: false; issues: OutputIssue[] };
 
-export function validate<T>(schema: z.ZodType<T>, value: unknown): Validation<T> {
+function validate<T>(schema: z.ZodType<T>, value: unknown): Validation<T> {
   const parsed = schema.safeParse(value);
   if (!parsed.success) return { ok: false, issues: issuesOf(parsed.error) };
   const junk = findJunk(parsed.data);
