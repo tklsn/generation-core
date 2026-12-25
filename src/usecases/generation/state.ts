@@ -1,3 +1,4 @@
+import { EpicNotFoundError } from "../../domain/errors.js";
 import { transition } from "../../domain/generation/machine.js";
 import { DOCUMENT_KINDS, listSteps, stepKey } from "../../domain/generation/steps.js";
 import type { DocumentKind, PipelineState } from "../../domain/generation/types.js";
@@ -30,6 +31,7 @@ export function createState(input: CreateStateInput): PipelineState {
 }
 
 export function resetEpicArtifact(state: PipelineState, kind: "userStories" | "bdd", epicId?: string) {
+  if (epicId && !state.epics.some((epic) => epic.id === epicId)) throw new EpicNotFoundError(epicId);
   for (const epic of state.epics) {
     if (epicId && epic.id !== epicId) continue;
     epic.status[kind] = transition(epic.status[kind], "RESET");

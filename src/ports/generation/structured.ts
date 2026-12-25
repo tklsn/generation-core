@@ -9,6 +9,7 @@ export interface StructuredOptions {
   description?: string;
   onChunk?: (accumulated: string) => void;
   onUsage?: (usage: Usage) => void;
+  signal?: AbortSignal;
 }
 
 function describeProblem(issue: z.core.$ZodIssue): string {
@@ -53,7 +54,7 @@ export function structuredViaTool<T>(
   options: StructuredOptions = {},
 ): Promise<T> {
   return provider
-    .chatWithTool(messages, model, toolFor(schema, options), options.onChunk, options.onUsage)
+    .chatWithTool(messages, model, toolFor(schema, options), options.onChunk, options.onUsage, options.signal)
     .then((raw) => parseStructured(schema, raw));
 }
 
@@ -61,13 +62,14 @@ export function structuredViaTool<T>(
  * Saída estruturada tipada em cima de qualquer provedor: usa `chatWithStructuredOutput` se existir;
  * senão `chatWithTool` + zod (provedores antigos continuam funcionando).
  */
-export function chatStructured<T>(
+export async function chatStructured<T>(
   provider: Provider,
   messages: ChatMessage[],
   model: string,
   schema: z.ZodType<T>,
   options: StructuredOptions = {},
 ): Promise<T> {
+  options.signal?.throwIfAborted();
   if (provider.chatWithStructuredOutput) return provider.chatWithStructuredOutput(messages, model, schema, options);
   return structuredViaTool(provider, messages, model, schema, options);
 }

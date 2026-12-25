@@ -1,6 +1,6 @@
 # Como o `@tklsn/generation-core` funciona
 
-Este documento explica o pacote por dentro: o que ele faz, como o código está organizado, o que acontece em cada chamada e onde mexer para estender. O uso (instalação, exemplos, opções) está no [README](../README.md); as medições por modelo estão em [benchmark.md](benchmark.md).
+Este documento explica o pacote por dentro: o que ele faz, como o código está organizado, o que acontece em cada chamada e onde mexer para estender. O uso (instalação, exemplos, opções) está no [README](../README.md); as medições por modelo estão em [benchmark.md](benchmark.md); o passo a passo de cada fluxo e de cada classe, em [howtowork.md](howtowork.md).
 
 ## 1. O que o pacote faz
 
@@ -37,8 +37,9 @@ src/
 │     └─ machine.ts         a máquina de estados de status
 ├─ ports/generation/        contratos
 │  ├─ Provider.ts           interface que todo provedor implementa
-│  ├─ PromptCatalog.ts      prompts do app, procurados antes dos v1
+│  ├─ PromptCatalog.ts      prompts do app, procurados antes dos do pacote
 │  └─ structured.ts         saída estruturada tipada sobre qualquer provedor
+├─ usecases/UseCase.ts      classe base dos casos de uso
 ├─ usecases/generation/     o que o pacote faz
 │  ├─ Pipeline.ts           ordem, retentativas, contagem de tokens
 │  ├─ state.ts              cria o estado e desfaz artefatos para refazer
@@ -54,9 +55,11 @@ src/
 │  ├─ openai/               mensagens, leitura da resposta e classificação de erros do provedor
 │  ├─ providers.ts          createProvider: configuração de cada serviço
 │  └─ MockProvider.ts       provedor simulado, para testes
-├─ prompts/                 prompts versionados (v1, pt-BR)
+├─ prompts/                 prompts versionados (v1 e v2, pt-BR)
 ├─ export/                  exportação e importação de projetos (v1, v2 e v3)
-├─ json.ts                  leitura de JSON e detector de lixo
+├─ json.ts                  leitura do JSON das respostas
+├─ junk.ts                  detector de molde copiado, loop e itens repetidos
+├─ sleep.ts                 espera que o cancelamento interrompe
 ├─ schema.ts                ajuste de JSON Schema para o modo estrito da OpenAI
 ├─ markdown.ts              artefatos em Markdown
 └─ index.ts                 API pública
@@ -129,10 +132,10 @@ para sempre:
 Com `concurrency` maior que 1, os passos de épico rodam vários por vez. As histórias esperam o BDD do mesmo épico; os passos do projeto continuam em série.
 
 - Retoma de onde parou: passos em `SUCCESS` são pulados. Rodar de novo depois de uma falha só refaz o que falhou.
-- Falha de **documento** ou de **épicos** para o pipeline (os passos seguintes dependem deles). Falha de **BDD** ou **histórias** de um épico não para: os outros épicos continuam.
+- Falha de **documento** ou de **épicos** para o pipeline (os passos seguintes dependem deles). Falha de **BDD** ou **histórias** de um épico não para: os outros épicos continuam. Sem o BDD, as histórias que o usariam como contexto ficam para a execução seguinte.
 - Falha de artefato **não lança exceção**: o status vira `FAILURE` e o motivo vai para `state.errors`. Só erro de uso (por exemplo, sem `model`) lança.
 
-### Um passo (`execute`)
+### Um passo (`runStep`)
 
 1. `START` → status `DOING`, `onChange`.
 2. Chama o gerador do perfil escolhido.
@@ -161,9 +164,9 @@ Aceita outro `provider` em `options`, para trocar de modelo na retentativa.
 
 `generators/structured.ts`. É o perfil para modelos capazes.
 
-1. **Prompt.** `getPrompt(step.promptRef, { context, general_instructions, lang })` monta o texto (prompts versionados em `src/prompts/v1/pt-BR`). A instrução de idioma entra aqui.
+1. **Prompt.** `getPrompt(step.promptRef, { context, general_instructions, lang })` monta o texto (prompts versionados em `src/prompts/v2/pt-BR`). A instrução de idioma entra aqui.
 2. **Chamada tipada.** `chatStructured` converte o schema zod em JSON Schema e pede ao provedor um objeto naquele formato. Se o provedor implementa `chatWithStructuredOutput`, usa; senão cai em `chatWithTool` + zod (provedores antigos continuam funcionando).
-3. **Validação.** `validate` roda o zod (forma, campos vazios) e depois `findJunk` (`json.ts`), que detecta:
+3. **Validação.** `validate` roda o zod (forma, campos vazios) e depois `findJunk` (`junk.ts`), que detecta:
    - texto copiado do molde do prompt (`<descrição>`, ou só "benefício");
    - palavra repetida em loop ("etc etc etc etc");
    - uma lista que só repete o mesmo item. Se ela tem outros itens, as cópias (três ou mais) são descartadas sem perguntar ao modelo.
@@ -184,9 +187,9 @@ O erro leva o caminho do campo (`features[0].scenarios[0].then`), o que torna as
 
 **Solução.** Uma chamada por campo de topo do schema (`overview`, depois `features`, depois `flows`…), com o mesmo prompt do perfil `default`. Cada pedido leva um resumo do que já foi preenchido. No fim, o objeto passa pelo mesmo `repair` da seção 6.
 
-`draftByField` monta o rascunho com três funções:
+A classe `DraftByField` monta o rascunho com três métodos:
 
-| Função       | Papel                                                                                                                          |
+| Método       | Papel                                                                                                                          |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------ |
 | `ask`        | Uma chamada para um campo.                                                                                                     |
 | `fill`       | Pede o campo. Se a resposta for cortada, pede de novo, mais curta. Se vier ilegível, deixa o campo ausente e `repair` o refaz. |
@@ -214,9 +217,9 @@ Ela é um extra: se a resposta vier ruim, fica a lista que já existe. As mediç
 
 ```ts
 interface Provider {
-  chat(messages, model, onChunk?, onUsage?): Promise<string>;
+  chat(messages, model, onChunk?, onUsage?, signal?): Promise<string>;
   chatWithStructuredOutput?(messages, model, schema, options?): Promise<T>; // opcional
-  chatWithTool(messages, model, tool, onChunk?, onUsage?): Promise<string>;
+  chatWithTool(messages, model, tool, onChunk?, onUsage?, signal?): Promise<string>;
 }
 ```
 
@@ -252,7 +255,7 @@ Provedor sem rede para testes. Por padrão responde com um JSON mínimo válido 
 
 ## 9. Prompts
 
-`src/prompts/` guarda os prompts versionados (hoje só `v1/pt-BR`). `getPrompt(chave, parâmetros, locale?, catálogo?)` monta o texto e `getToolDefinition(chave)` devolve a tool. Pedir um idioma que não existe lança `PromptLocaleNotAvailableError`. Texto novo de prompt = nova versão, para não mudar silenciosamente o comportamento de projetos já gerados.
+`src/prompts/` guarda os prompts versionados (`v2/pt-BR` é o que o pacote usa; `v1/pt-BR` guarda os originais). `getPrompt(chave, parâmetros, locale?, catálogo?)` monta o texto e `getToolDefinition(chave)` devolve a tool. Pedir um idioma que não existe lança `PromptLocaleNotAvailableError`. Texto novo de prompt = nova versão, para não mudar silenciosamente o comportamento de projetos já gerados.
 
 Os **schemas** das saídas moram em `domain/generation/schemas.ts` e são a fonte única: dele saem o JSON Schema enviado ao modelo, a validação e os tipos do estado.
 
@@ -289,6 +292,7 @@ Para saber o gasto de uma execução, subtraia o total anterior.
 | erros HTTP 4xx do provedor                             | pedido inválido, chave errada, modelo inexistente        | não                           |
 | timeout                                                | 10 minutos sem resposta ou sem texto novo no stream      | não                           |
 | `MissingModelError`                                    | sem `model` nas opções nem em `state.model`              | lança                         |
+| `EpicNotFoundError`                                    | `retryArtifact` com um `epicId` que não está no projeto  | lança                         |
 | `PromptNotFoundError`, `PromptLocaleNotAvailableError` | prompt ou idioma inexistente                             | lança                         |
 | `InvalidExportError`, `UnsupportedSchemaVersionError`  | importação de arquivo inválido                           | lança                         |
 
@@ -298,7 +302,7 @@ Para saber o gasto de uma execução, subtraia o total anterior.
 
 **Novo provedor.** Implemente `Provider` (`chat` e `chatWithTool` bastam; `chatWithStructuredOutput` é opcional). Chame `onUsage` quando souber os tokens. Se for compatível com Chat Completions, normalmente basta uma entrada em `CONFIG` e `PROVIDER_URLS` em `providers.ts`.
 
-**Novo perfil de geração.** Escreva um `Generator` (`({ artifact, context, language, model, provider, ... }) => Promise<unknown>`) em `usecases/generation/generators/` e escolha-o em `Pipeline.generate`. O retorno ainda precisa passar por `validate`.
+**Novo perfil de geração.** Escreva um `Generator` (`({ artifact, context, language, model, provider, ... }) => Promise<unknown>`) em `usecases/generation/generators/` e escolha-o em `RunPipeline.generate`. O retorno ainda precisa passar por `validate`.
 
 **Novo artefato.** Adicione o schema em `schemas.ts`, o prompt em `prompts/`, e o passo em `steps.ts`; o pipeline e o status já tratam o resto. Um documento novo também entra em `types.ts` (`DOCUMENT_KIND_VALUES` e `Documents`) e em `export/schema.ts`. Sem isso, o arquivo é exportado, mas não importa de volta.
 

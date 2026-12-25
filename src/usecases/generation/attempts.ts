@@ -1,5 +1,6 @@
 import { IncompleteResponseError } from "../../domain/errors.js";
 import type { Usage } from "../../domain/generation/types.js";
+import { sleep } from "../../sleep.js";
 
 const DEFAULT_MAX_RETRIES = 2;
 const DEFAULT_RETRY_DELAY_MS = 1500;
@@ -21,9 +22,9 @@ export interface RetryOptions {
   retryDelayMs?: number;
   /** Chamado a cada tentativa que falha (inclusive as que serão repetidas), com o erro original e a stack. */
   onError?: (info: AttemptError) => void;
+  /** Cancela a geração: interrompe o pedido em andamento e não começa outro. */
+  signal?: AbortSignal;
 }
-
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Erro de pedido (4xx, exceto 408 e 429) ou marcado pelo provedor como definitivo não muda se repetir. */
 function isRetryable(error: unknown): boolean {
@@ -64,24 +65,29 @@ interface Attempts<T> extends RetryOptions {
 
 type Outcome<T> = { ok: true; value: T } | { ok: false; error: unknown };
 
-/** Repete `run` até dar certo, acabarem as tentativas ou o erro ser definitivo. Devolve o último erro, sem lançar. */
+/**
+ * Repete `run` até dar certo, acabarem as tentativas, o erro ser definitivo ou `signal` ser cancelado.
+ * Devolve o último erro, sem lançar; no cancelamento, o motivo dele, que não conta como falha.
+ */
 export async function attemptUntilDone<T>(options: Attempts<T>): Promise<Outcome<T>> {
-  const { key, logContext, beforeEach, run, onFailure, onError } = options;
+  const { key, logContext, beforeEach, run, onFailure, onError, signal } = options;
   const attempts = 1 + (options.maxRetries ?? DEFAULT_MAX_RETRIES);
   const retryDelayMs = options.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS;
 
   let feedback: IncompleteResponseError | undefined;
   for (let attempt = 1; ; attempt++) {
+    if (signal?.aborted) return { ok: false, error: signal.reason };
     beforeEach?.();
     try {
       return { ok: true, value: await run(feedback) };
     } catch (error) {
+      if (signal?.aborted) return { ok: false, error: signal.reason };
       const willRetry = attempt < attempts && isRetryable(error);
       onFailure?.(error);
       safely("onError", logContext, () => onError?.({ key, attempt, attempts, willRetry, error }));
       if (!willRetry) return { ok: false, error };
       feedback = feedbackOf(error);
     }
-    await sleep(retryDelayMs * attempt);
+    await sleep(retryDelayMs * attempt, signal);
   }
 }

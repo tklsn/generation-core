@@ -16,6 +16,7 @@ export interface Generation {
   prompts?: PromptCatalog;
   params?: Record<string, string>;
   onProgress?: (partial: string) => void;
+  signal?: AbortSignal;
   /** Resposta rejeitada na tentativa anterior, para o modelo corrigir. */
   feedback?: IncompleteResponseError;
 }

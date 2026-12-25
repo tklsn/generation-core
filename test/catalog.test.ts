@@ -6,8 +6,10 @@ import {
   createState,
   generateArtifact,
   getPrompt,
+  listPromptKeys,
   runPipeline,
   v1Catalog,
+  v2Catalog,
   type PromptCatalog,
   type Provider,
   type Usage,
@@ -20,11 +22,14 @@ const catalog = (entries: Record<string, { header: string; loop?: string[] }>): 
 });
 
 describe("catálogo de prompts", () => {
-  it("o v1 do pacote é um catálogo com as chaves do pipeline", () => {
-    expect(v1Catalog.version).toBe("v1");
-    expect(v1Catalog.get("sofia:starter:expand-prompt")?.header).toContain("%{context}%");
-    expect(v1Catalog.get("não existe")).toBeUndefined();
-    expect(v1Catalog.get("sofia:starter:expand-prompt", "en-US")).toBeUndefined();
+  it.each([
+    ["v1", v1Catalog],
+    ["v2", v2Catalog],
+  ])("o %s do pacote é um catálogo com as chaves do pipeline", (version, own) => {
+    expect(own.version).toBe(version);
+    for (const key of listPromptKeys()) expect(JSON.stringify(own.get(key)), key).toContain("%{context}%");
+    expect(own.get("não existe")).toBeUndefined();
+    expect(own.get("sofia:starter:expand-prompt", "en-US")).toBeUndefined();
   });
 
   it("usa o prompt do catálogo como está, só trocando os parâmetros", () => {
@@ -34,7 +39,7 @@ describe("catálogo de prompts", () => {
     );
   });
 
-  it("cai no v1 quando o catálogo não tem a chave", () => {
+  it("cai no prompt do pacote quando o catálogo não tem a chave", () => {
     const prompts = catalog({});
     const key = "sofia:starter:project-plan";
     expect(getPrompt(key, { context: "C" }, "pt-BR", prompts)).toBe(getPrompt(key, { context: "C" }));

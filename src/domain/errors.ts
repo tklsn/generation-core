@@ -7,7 +7,7 @@ export class PromptNotFoundError extends Error {
 
 export class PromptLocaleNotAvailableError extends Error {
   constructor(key: string, locale: string) {
-    super(`O prompt ${key} não existe em ${locale}. Versão v1 só tem pt-BR.`);
+    super(`O prompt ${key} não existe em ${locale}. Os prompts do pacote só têm pt-BR.`);
     this.name = "PromptLocaleNotAvailableError";
   }
 }
@@ -16,6 +16,13 @@ export class MissingModelError extends Error {
   constructor() {
     super("Informe `model` nas opções ou em `state.model`.");
     this.name = "MissingModelError";
+  }
+}
+
+export class EpicNotFoundError extends Error {
+  constructor(epicId: string) {
+    super(`Não há épico com o id ${epicId} neste projeto.`);
+    this.name = "EpicNotFoundError";
   }
 }
 

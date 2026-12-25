@@ -1,6 +1,6 @@
 # 14. Pipeline como máquina de estados e compatibilidade com modelos
 
-Branch `fase1/14-pipeline-maquina-de-estados`. Aguardando revisão, sem commit.
+Registro histórico: entrou na `main` pelo PR #9, em dezembro de 2026. O funcionamento atual está em [como-funciona.md](../como-funciona.md).
 
 ## O que mudou
 
