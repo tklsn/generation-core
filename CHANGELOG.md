@@ -1,6 +1,18 @@
 # Changelog
 
 
+## v0.3.1
+
+[compare changes](https://github.com/tklsn/generation-core/compare/v0.3.0...v0.3.1)
+
+### 🚀 Enhancements
+
+- **prompts:** Catálogo de prompts plugável e generateArtifact ([9e12f01](https://github.com/tklsn/generation-core/commit/9e12f01))
+
+### ❤️ Contributors
+
+- Claude
+
 ## v0.3.0
 
 [compare changes](https://github.com/tklsn/generation-core/compare/v0.2.2...v0.3.0)
