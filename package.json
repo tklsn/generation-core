@@ -56,7 +56,7 @@
     "fmt:check": "oxfmt --check",
     "test": "vitest run",
     "test:watch": "vitest",
-    "release": "npm run fmt:check && npm run lint && npm run test && npm run build && npm publish",
+    "release": "git switch main && git pull --ff-only --tags && changelogen --release --clean --no-github --hideAuthorEmail && git push --atomic origin main \"v$(node -p 'require(\"./package.json\").version')\"",
     "bump": "changelogen --bump",
     "changelog": "changelogen --release --no-tag --no-github --hideAuthorEmail"
   },

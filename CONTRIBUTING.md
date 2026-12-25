@@ -63,7 +63,17 @@ Exemplo: `fix(export): mantém o status dos épicos ao importar`.
 3. Rode `pnpm fmt:check`, `pnpm lint`, `pnpm test` e `pnpm build`. O CI confere esses quatro em cada PR.
 4. Abra o PR para a `main`, dizendo o que muda e por quê.
 
-Não suba a versão do `package.json` nem edite o `CHANGELOG.md`. A cada push na `main`, o workflow de release calcula a versão pelos commits, publica no GitHub Packages e envia o commit e a tag da versão.
+Não suba a versão do `package.json` nem edite o `CHANGELOG.md`: isso acontece no release.
+
+## Publicar uma versão
+
+Só para quem administra o repositório, porque a `main` só aceita PR dos demais. O merge de um PR não publica nada. Para publicar o que já está na `main`:
+
+```bash
+pnpm release
+```
+
+O comando calcula a versão pelos commits, atualiza o `CHANGELOG.md` e envia o commit e a tag. A tag dispara o workflow que confere tudo de novo e publica no GitHub Packages.
 
 ## Licença
 
