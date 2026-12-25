@@ -1,7 +1,6 @@
 import * as z from "zod";
 import { IncompleteResponseError, ResponseTruncatedError } from "../../../domain/errors.js";
-import { chatStructured } from "../../../ports/generation/structured.js";
-import { draftOf, generateFrom, truncate } from "./structured.js";
+import { askModel, draftOf, generateFrom, truncate } from "./structured.js";
 import type { Generation } from "./types.js";
 
 const MAX_DRAFT_LENGTH = 1200;
@@ -91,16 +90,15 @@ class DraftByField {
   }
 
   private async ask(field: string, request: string): Promise<unknown> {
-    const { artifact, model, provider, onUsage, onProgress } = this.generation;
-    const answer = await chatStructured(
-      provider,
+    const { artifact, onProgress } = this.generation;
+    const answer = await askModel(
+      this.generation,
       [
         { role: "system", content: this.header },
         { role: "user", content: request },
       ],
-      model,
       z.object({ [field]: this.shape[field]! }),
-      { name: artifact.name, description: artifact.description, onChunk: onProgress, onUsage },
+      { name: artifact.name, description: artifact.description, onChunk: onProgress },
     ).catch(draftOf);
     return (answer as Record<string, unknown>)[field];
   }

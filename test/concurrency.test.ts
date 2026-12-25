@@ -62,8 +62,32 @@ describe("concurrency", () => {
     });
     const state = await runPipeline(newState(), { ...fastOpts(provider), concurrency: 4 });
     expect(state.epics.map((e) => e.status.bdd)).toEqual(["SUCCESS", "FAILURE", "SUCCESS", "SUCCESS"]);
-    expect(state.epics.map((e) => e.status.userStories)).toEqual(EPICS.map(() => "SUCCESS"));
+    expect(state.epics.map((e) => e.status.userStories)).toEqual(["SUCCESS", undefined, "SUCCESS", "SUCCESS"]);
     expect(Object.keys(state.errors)).toEqual([`bdd:${state.epics[1]!.id}`]);
+  });
+
+  it("histórias que ficaram sem o BDD saem na execução seguinte, com ele no contexto", async () => {
+    let fail = true;
+    const { provider } = slowProvider((call) => {
+      if (fail && toolName(call) === BDD && epicOf(call) === "Beta") throw httpError(400, "ruim");
+      return validFor(call, toolName(call) === BDD ? { marca: "MARCA-BDD" } : {});
+    });
+    const state = await runPipeline(newState(), fastOpts(provider));
+    fail = false;
+    const before = provider.calls.length;
+    await runPipeline(state, fastOpts(provider));
+    const resumed = provider.calls.slice(before);
+    expect(resumed.map(toolName)).toEqual([BDD, STORIES]);
+    expect(systemOf(resumed[1]!)).toContain("MARCA-BDD");
+  });
+
+  it('no contexto "previous" as histórias não usam o BDD, então não dependem dele', async () => {
+    const { provider } = slowProvider((call) => {
+      if (toolName(call) === BDD) throw httpError(400, "ruim");
+      return validFor(call);
+    });
+    const state = await runPipeline(newState(), { ...fastOpts(provider), contextMode: "previous" });
+    expect(state.epics.map((e) => e.status)).toEqual(EPICS.map(() => ({ bdd: "FAILURE", userStories: "SUCCESS" })));
   });
 
   it("se onChange lança, para e só devolve o erro quando nada mais está rodando", async () => {

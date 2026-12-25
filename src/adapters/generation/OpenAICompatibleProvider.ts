@@ -6,6 +6,7 @@ import { extractJson } from "../../json.js";
 import type { Provider } from "../../ports/generation/Provider.js";
 import { structuredViaTool, type StructuredOptions } from "../../ports/generation/structured.js";
 import { stripNulls, toStrictSchema } from "../../schema.js";
+import { sleep } from "../../sleep.js";
 import {
   assertComplete,
   isRejectedRequest,
@@ -74,6 +75,7 @@ interface ReplyOptions {
   structured: boolean;
   onChunk?: (accumulated: string) => void;
   onUsage?: (usage: Usage) => void;
+  signal?: AbortSignal;
 }
 
 /** O JSON da resposta; sem JSON, devolve o texto como veio e quem chama decide. */
@@ -93,12 +95,12 @@ function structuredResult(text: string, strategy: Strategy, tool: FunctionDefini
 export class OpenAICompatibleProvider implements Provider {
   private readonly client: OpenAI;
   private readonly retryDelayMs: number;
-  private readonly requestOptions: { timeout: number };
+  private readonly timeoutMs: number;
   private readonly memories = new Map<string, ModelMemory>();
 
   constructor(private readonly options: OpenAICompatibleOptions) {
     this.retryDelayMs = options.retryDelayMs ?? RETRY_DELAY_MS;
-    this.requestOptions = { timeout: options.timeoutMs ?? LLM_TIMEOUT_MS };
+    this.timeoutMs = options.timeoutMs ?? LLM_TIMEOUT_MS;
     this.client = new OpenAI({
       baseURL: options.baseURL,
       apiKey: options.apiKey,
@@ -115,10 +117,11 @@ export class OpenAICompatibleProvider implements Provider {
     model: string,
     onChunk?: (accumulated: string) => void,
     onUsage?: (usage: Usage) => void,
+    signal?: AbortSignal,
   ): Promise<string> {
     const name = this.normalizedModel(model);
     const buildParams = () => ({ ...this.options.chatSampling, model: name, messages: this.turnsFor(name, messages) });
-    return this.ask(name, buildParams, { structured: false, onChunk, onUsage });
+    return this.ask(name, buildParams, { structured: false, onChunk, onUsage, signal });
   }
 
   chatWithStructuredOutput<T>(
@@ -136,6 +139,7 @@ export class OpenAICompatibleProvider implements Provider {
     tool: FunctionDefinition,
     onChunk?: (accumulated: string) => void,
     onUsage?: (usage: Usage) => void,
+    signal?: AbortSignal,
   ): Promise<string> {
     const name = this.normalizedModel(model);
     const memory = this.memoryOf(name);
@@ -146,7 +150,7 @@ export class OpenAICompatibleProvider implements Provider {
       const strategy = strategies[i]!;
       const buildParams = () => this.structuredParams(strategy, name, messages, tool);
       try {
-        const text = await this.ask(name, buildParams, { structured: true, onChunk, onUsage });
+        const text = await this.ask(name, buildParams, { structured: true, onChunk, onUsage, signal });
         memory.strategyIndex = i;
         return structuredResult(text, strategy, tool);
       } catch (error) {
@@ -230,17 +234,18 @@ export class OpenAICompatibleProvider implements Provider {
   }
 
   /** Os argumentos da tool ou, se o modelo a ignorou, o texto. */
-  private async complete(params: Params, { structured, onChunk, onUsage }: ReplyOptions): Promise<string> {
+  private async complete(params: Params, { structured, onChunk, onUsage, signal }: ReplyOptions): Promise<string> {
     const withSampling = { ...this.options.sampling, ...params };
     const reply = onChunk
-      ? await this.replyInStream(withSampling, onChunk, onUsage)
-      : await this.replyAtOnce(withSampling, onUsage);
+      ? await this.replyInStream(withSampling, onChunk, onUsage, signal)
+      : await this.replyAtOnce(withSampling, onUsage, signal);
     if (structured) assertComplete(reply.finishReason, reply.refusal);
     return reply.toolArguments || reply.content;
   }
 
-  private async replyAtOnce(params: Params, onUsage: ReplyOptions["onUsage"]): Promise<Reply> {
-    const response = await this.retryOnce(() => this.client.chat.completions.create(params, this.requestOptions));
+  private async replyAtOnce(params: Params, onUsage: ReplyOptions["onUsage"], signal?: AbortSignal): Promise<Reply> {
+    const send = () => this.client.chat.completions.create(params, { timeout: this.timeoutMs, signal });
+    const response = await this.retryOnce(send, signal);
     return readResponse(response, onUsage);
   }
 
@@ -249,6 +254,7 @@ export class OpenAICompatibleProvider implements Provider {
     params: Params,
     onChunk: (accumulated: string) => void,
     onUsage: ReplyOptions["onUsage"],
+    signal?: AbortSignal,
   ): Promise<Reply> {
     // Depois do primeiro texto não dá para repetir: quem chama já recebeu parte da resposta.
     let started = false;
@@ -262,15 +268,18 @@ export class OpenAICompatibleProvider implements Provider {
       const askUsage = onUsage && !this.memoryOf(params.model).refusedParts.has("stream_options");
       const stream = await this.client.chat.completions.create(
         { ...params, stream: true, ...(askUsage ? { stream_options: { include_usage: true } } : {}) },
-        this.requestOptions,
+        { timeout: this.timeoutMs, signal },
       );
-      return readStream(stopWhenIdle(stream, this.requestOptions.timeout), onText, onUsage);
+      const reply = await readStream(stopWhenIdle(stream, this.timeoutMs), onText, onUsage);
+      // O SDK encerra o stream cancelado sem erro, e a resposta pela metade passaria por completa.
+      signal?.throwIfAborted();
+      return reply;
     };
 
-    return this.retryOnce(readReply, () => !started);
+    return this.retryOnce(readReply, signal, () => !started);
   }
 
-  private async retryOnce<T>(call: () => Promise<T>, canRetry: () => boolean = () => true): Promise<T> {
+  private async retryOnce<T>(call: () => Promise<T>, signal?: AbortSignal, canRetry = () => true): Promise<T> {
     const attempt = () =>
       call().catch((error) => {
         // O pipeline não deve repetir um timeout (já foram 10 min).
@@ -281,7 +290,7 @@ export class OpenAICompatibleProvider implements Provider {
       return await attempt();
     } catch (error) {
       if (!isTransient(error) || !canRetry()) throw error;
-      await new Promise((r) => setTimeout(r, Math.max(this.retryDelayMs, requestedWaitMs(error) ?? 0)));
+      await sleep(Math.max(this.retryDelayMs, requestedWaitMs(error) ?? 0), signal);
       return attempt();
     }
   }

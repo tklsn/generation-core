@@ -44,14 +44,18 @@ const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const isDone = (step: Step) => step.statuses[step.kind] === "SUCCESS";
 
 class RunPipeline extends UseCase<PipelineState, PipelineState> {
+  private readonly contextMode: ContextMode;
+
   constructor(private readonly options: PipelineOptions) {
     super();
+    // Todos os artefatos anteriores juntos enchem o contexto de um modelo local.
+    this.contextMode = options.contextMode ?? (options.profile === "compact" ? "previous" : "accumulated");
   }
 
   async execute(state: PipelineState): Promise<PipelineState> {
     const model = this.options.model ?? state.model;
     if (!model) throw new MissingModelError();
-    const { concurrency = 1 } = this.options;
+    const { concurrency = 1, signal } = this.options;
     if (!Number.isInteger(concurrency) || concurrency < 1) {
       throw new RangeError("`concurrency` deve ser um número inteiro a partir de 1.");
     }
@@ -71,6 +75,7 @@ class RunPipeline extends UseCase<PipelineState, PipelineState> {
       return step;
     };
 
+    if (signal?.aborted) return state;
     for (let step = takeNext("project"); step; step = takeNext("project")) {
       if (!(await this.runStep(state, step, model))) return state;
     }
@@ -86,12 +91,16 @@ class RunPipeline extends UseCase<PipelineState, PipelineState> {
     takeNext: () => Step | undefined,
   ) {
     const bddRuns = new Map<string, Promise<boolean>>();
-    let aborted = false;
+    let failed = false;
+    const stopped = () => failed || this.options.signal?.aborted;
 
     const worker = async () => {
-      for (let step = takeNext(); step && !aborted; step = takeNext()) {
-        // As histórias usam o BDD do mesmo épico como contexto.
-        if (step.kind === "userStories") await bddRuns.get(step.epicId!);
+      for (let step = takeNext(); step && !stopped(); step = takeNext()) {
+        if (step.kind === "userStories") {
+          const hasBdd = (await bddRuns.get(step.epicId!)) !== false;
+          // Histórias que usam o BDD como contexto ficam para a próxima execução, junto com ele.
+          if (stopped() || (!hasBdd && this.contextMode === "accumulated")) continue;
+        }
         const run = this.runStep(state, step, model);
         if (step.kind === "bdd") bddRuns.set(step.epicId!, run);
         await run;
@@ -100,7 +109,7 @@ class RunPipeline extends UseCase<PipelineState, PipelineState> {
 
     const workers = Array.from({ length: concurrency }, () =>
       worker().catch((error: unknown) => {
-        aborted = true;
+        failed = true;
         throw error;
       }),
     );
@@ -112,7 +121,7 @@ class RunPipeline extends UseCase<PipelineState, PipelineState> {
 
   /** Um passo, com retentativas. `onChange` nunca roda dentro da tentativa: falha ao salvar não refaz a geração. */
   private async runStep(state: PipelineState, step: Step, model: string): Promise<boolean> {
-    const { maxRetries, retryDelayMs, onError, onChange } = this.options;
+    const { maxRetries, retryDelayMs, onError, onChange, signal } = this.options;
     const key = stepKey(step);
     const send = (event: StepEvent) => {
       step.statuses[step.kind] = transition(step.statuses[step.kind], event);
@@ -130,27 +139,28 @@ class RunPipeline extends UseCase<PipelineState, PipelineState> {
         state.errors[key] = messageOf(error);
       },
       onError,
+      signal,
     });
 
-    if (ok) delete state.errors[key];
-    send(ok ? "SUCCEED" : "FAIL");
+    const cancelled = !ok && signal?.aborted;
+    if (ok || cancelled) delete state.errors[key];
+    if (ok) send("SUCCEED");
+    else send(cancelled ? "RESET" : "FAIL");
     return ok;
   }
 
   private generate(state: PipelineState, step: Step, model: string, feedback?: IncompleteResponseError) {
-    const { profile, extraContext, provider, prompts, onProgress } = this.options;
-    const compact = profile === "compact";
-    const generate = compact ? generateByField : generateStructured;
-    // Todos os artefatos anteriores juntos enchem o contexto de um modelo local.
-    const contextMode = this.options.contextMode ?? (compact ? "previous" : "accumulated");
+    const { profile, extraContext, provider, prompts, onProgress, signal } = this.options;
+    const generate = profile === "compact" ? generateByField : generateStructured;
     return generate({
       artifact: step,
-      context: joinContext([step.context(contextMode), extraContext?.trim()]),
+      context: joinContext([step.context(this.contextMode), extraContext?.trim()]),
       language: state.language,
       model,
       feedback,
       provider,
       prompts,
+      signal,
       onUsage: (usage) => {
         state.usage = addUsage(state.usage, usage);
       },
@@ -186,6 +196,7 @@ class RetryArtifact extends UseCase<RetryInput, PipelineState> {
 /**
  * Roda (ou continua) o pipeline: pula o que já está em SUCCESS e tenta de novo o que falhou.
  * Se um documento ou os épicos falharem, para (status FAILURE + `state.errors`).
+ * Se `signal` for cancelado, devolve o estado com o passo interrompido em PENDING; rodar de novo continua dali.
  * Não lança por falha de artefato; só por erro de uso (ex.: sem modelo) ou se `onChange` lançar.
  */
 export function runPipeline(state: PipelineState, opts: PipelineOptions): Promise<PipelineState> {

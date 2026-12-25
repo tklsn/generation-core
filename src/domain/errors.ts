@@ -19,6 +19,13 @@ export class MissingModelError extends Error {
   }
 }
 
+export class EpicNotFoundError extends Error {
+  constructor(epicId: string) {
+    super(`Não há épico com o id ${epicId} neste projeto.`);
+    this.name = "EpicNotFoundError";
+  }
+}
+
 export class EmptyResponseError extends Error {
   constructor() {
     super("Resposta vazia do modelo — verifique se o modelo está carregado e tente novamente.");

@@ -13,6 +13,8 @@ export interface Provider {
     onChunk?: (accumulated: string) => void,
     /** Chamado com os tokens de cada requisição, quando o servidor informa. */
     onUsage?: (usage: Usage) => void,
+    /** Interrompe o pedido. Provedor que o ignora só termina o pedido em andamento, e nenhum outro começa. */
+    signal?: AbortSignal,
   ): Promise<string>;
 
   /**
@@ -34,5 +36,6 @@ export interface Provider {
     tool: FunctionDefinition,
     onChunk?: (accumulated: string) => void,
     onUsage?: (usage: Usage) => void,
+    signal?: AbortSignal,
   ): Promise<string>;
 }

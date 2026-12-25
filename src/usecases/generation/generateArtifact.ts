@@ -47,7 +47,7 @@ const toolName = (promptRef: string) =>
 
 class GenerateArtifact<T> extends UseCase<ArtifactRequest<T>, ArtifactResult<T>> {
   async execute(request: ArtifactRequest<T>): Promise<ArtifactResult<T>> {
-    const { model, promptRef, prompts, maxRetries, retryDelayMs, onError } = request;
+    const { model, promptRef, prompts, maxRetries, retryDelayMs, onError, signal } = request;
     if (!model) throw new MissingModelError();
     if (!prompts?.get(promptRef) && !v1Catalog.get(promptRef)) throw new PromptNotFoundError(promptRef);
 
@@ -63,6 +63,7 @@ class GenerateArtifact<T> extends UseCase<ArtifactRequest<T>, ArtifactResult<T>>
       maxRetries,
       retryDelayMs,
       onError,
+      signal,
       run: (feedback) => this.generate(request, onUsage, feedback),
     });
     if (!result.ok) throw result.error;
@@ -87,6 +88,7 @@ class GenerateArtifact<T> extends UseCase<ArtifactRequest<T>, ArtifactResult<T>>
       params,
       feedback,
       onUsage,
+      signal: request.signal,
       // Sem callback, continua indefinido: é o que decide entre pedir ou não streaming.
       onProgress: onProgress && ((partial) => safely("onProgress", { promptRef }, () => onProgress(partial))),
     });
@@ -97,7 +99,7 @@ class GenerateArtifact<T> extends UseCase<ArtifactRequest<T>, ArtifactResult<T>>
  * Gera um artefato avulso, fora do pipeline: um prompt e um schema que o app define, com o mesmo tratamento dos
  * passos do pipeline (saída estruturada, reparo por campo, retentativas e a resposta ruim devolvida ao modelo).
  * Não lê nem grava estado: o app guarda o resultado onde quiser.
- * Lança o erro da última tentativa; prompt inexistente e modelo ausente falham logo, sem retentar.
+ * Lança o erro da última tentativa ou, se cancelado, o motivo do cancelamento; prompt inexistente e modelo ausente falham logo, sem retentar.
  */
 export function generateArtifact<T>(request: ArtifactRequest<T>): Promise<ArtifactResult<T>> {
   return new GenerateArtifact<T>().execute(request);
