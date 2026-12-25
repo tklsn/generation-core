@@ -1,4 +1,4 @@
-import { EpicNotFoundError } from "../../domain/errors.js";
+import { EpicNotFoundError, UnknownStepError } from "../../domain/errors.js";
 import { listSteps, type StepDefinition } from "../../domain/generation/steps.js";
 import type { PipelineState } from "../../domain/generation/types.js";
 
@@ -34,8 +34,10 @@ export function createState(input: CreateStateInput): PipelineState {
  * no épico `epicId` ou em todos.
  */
 export function resetStep(state: PipelineState, definitions: readonly StepDefinition[], kind: string, epicId?: string) {
+  const target = definitions.find((d) => d.kind === kind);
+  if (!target) throw new UnknownStepError(kind);
   const steps = listSteps(state, definitions);
-  if (definitions.some((d) => d.kind === kind && d.scope === "epic")) {
+  if (target.scope === "epic") {
     if (epicId && !state.epics.some((epic) => epic.id === epicId)) throw new EpicNotFoundError(epicId);
     const chosen = steps.filter((s) => s.definition.kind === kind && (!epicId || s.epicId === epicId));
     for (const step of chosen) step.clear();

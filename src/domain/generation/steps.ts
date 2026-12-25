@@ -103,6 +103,12 @@ export const DEFAULT_STEPS: StepDefinition[] = [
 export const inputsOf = ({ uses, usesPrevious }: StepDefinition, mode: ContextMode) =>
   mode === "accumulated" ? uses : (usesPrevious ?? uses.slice(-1));
 
+/** Campos do épico que um passo por épico pode citar em `uses`. */
+export const EPIC_FIELDS = ["name", "description", "features"] as const;
+
+const isEpicField = (input: string): input is (typeof EPIC_FIELDS)[number] =>
+  (EPIC_FIELDS as readonly string[]).includes(input);
+
 const isDocumentKind = (kind: string): kind is DocumentKind =>
   (DOCUMENT_KIND_VALUES as readonly string[]).includes(kind);
 
@@ -263,7 +269,7 @@ function epicSlot(epic: Epic, kind: string): Slot {
 /** O valor de um item de `uses`: primeiro o que é do épico, depois o que é do projeto. */
 function inputValue(state: PipelineState, definitions: readonly StepDefinition[], input: string, epic?: Epic) {
   if (epic) {
-    if (input === "name" || input === "description" || input === "features") return epic[input];
+    if (isEpicField(input)) return epic[input];
     if (definitions.some((d) => d.scope === "epic" && d.kind === input)) return epicSlot(epic, input).content();
   }
   return input === "prompt" ? state.prompt : projectSlot(state, input).content();

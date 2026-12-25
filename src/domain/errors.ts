@@ -26,6 +26,21 @@ export class EpicNotFoundError extends Error {
   }
 }
 
+export class UnknownStepError extends Error {
+  constructor(kind: string) {
+    super(`Não há o passo "${kind}" no workflow.`);
+    this.name = "UnknownStepError";
+  }
+}
+
+/** Montagem inválida de um `Workflow`; a mensagem diz o passo e o que fazer. */
+export class WorkflowError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "WorkflowError";
+  }
+}
+
 export class EmptyResponseError extends Error {
   constructor() {
     super("Resposta vazia do modelo — verifique se o modelo está carregado e tente novamente.");
