@@ -87,14 +87,18 @@ export class OpenAICompatibleProvider implements Provider {
   }
 
   private async request<T>(call: () => Promise<T>, canRetry: () => boolean = () => true): Promise<T> {
+    const attempt = () =>
+      call().catch((error) => {
+        // O pipeline não deve repetir um timeout (já foram 10 min).
+        if (error instanceof OpenAI.APIConnectionTimeoutError) Object.assign(error, { retryable: false });
+        throw error;
+      });
     try {
-      return await call();
+      return await attempt();
     } catch (error) {
-      // O pipeline não deve repetir um timeout (já foram 10 min).
-      if (error instanceof OpenAI.APIConnectionTimeoutError) Object.assign(error, { retryable: false });
       if (!isTransient(error) || !canRetry()) throw error;
       await new Promise((r) => setTimeout(r, this.retryDelayMs));
-      return call();
+      return attempt();
     }
   }
 

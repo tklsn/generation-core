@@ -3,6 +3,7 @@ import {
   createProvider,
   getToolDefinition,
   ModelRefusalError,
+  OpenAICompatibleProvider,
   PROVIDER_URLS,
   ResponseTruncatedError,
   type ProviderName,
@@ -155,6 +156,26 @@ describe("adaptadores de provedor (fetch simulado, sem rede)", () => {
       fetch: fakeFetch({ content: "<think>raciocínio</think>resposta" }, seen),
     });
     expect(await provider.chat(MESSAGES, "m")).toBe("resposta");
+  });
+
+  it("timeout na segunda chamada também é definitivo: o pipeline não espera tudo de novo", async () => {
+    let calls = 0;
+    const slowAfterRateLimit = ((_url: unknown, init?: RequestInit) => {
+      if (++calls === 1) return Promise.resolve(Response.json({ error: { message: "rate" } }, { status: 429 }));
+      return new Promise((_, reject) =>
+        init!.signal!.addEventListener("abort", () => reject(new DOMException("abortado", "AbortError"))),
+      );
+    }) as typeof fetch;
+    const provider = new OpenAICompatibleProvider({
+      baseURL: PROVIDER_URLS.openrouter,
+      apiKey: "k",
+      structuredMode: "tools",
+      fetch: slowAfterRateLimit,
+      retryDelayMs: 0,
+      timeoutMs: 20,
+    });
+    await expect(provider.chat(MESSAGES, "m")).rejects.toMatchObject({ retryable: false });
+    expect(calls).toBe(2);
   });
 
   it("tenta de novo uma vez em erro transitório (429) e falha em erro 4xx", async () => {

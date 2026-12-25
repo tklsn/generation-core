@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import {
   MockProvider,
@@ -122,6 +122,29 @@ describe("generateArtifact", () => {
     expect(errors).toEqual([1]);
     expect(result.usage).toEqual({ inputTokens: 10, outputTokens: 5 });
     expect(seen).toHaveLength(1);
+  });
+
+  it("onProgress que lança não derruba a geração nem gasta outra chamada", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const chatWithTool = vi.fn<Provider["chatWithTool"]>(async (_messages, _model, _tool, onChunk) => {
+      onChunk?.("parcial");
+      return JSON.stringify({ assumptions: [{ text: "ok" }] });
+    });
+    const provider = { chat: async () => "", chatWithTool };
+    const onProgress = () => {
+      throw new Error("tela fechada");
+    };
+    const { value } = await generateArtifact({ ...base, provider, context: "C", onProgress });
+    expect(value.assumptions[0]!.text).toBe("ok");
+    expect(chatWithTool).toHaveBeenCalledTimes(1);
+    expect(logged).toHaveBeenCalledOnce();
+    logged.mockRestore();
+  });
+
+  it("sem onProgress, não pede streaming ao provedor", async () => {
+    const chatWithTool = vi.fn<Provider["chatWithTool"]>(async () => JSON.stringify({ assumptions: [{ text: "ok" }] }));
+    await generateArtifact({ ...base, provider: { chat: async () => "", chatWithTool }, context: "C" });
+    expect(chatWithTool.mock.calls[0]![3]).toBeUndefined();
   });
 
   it("não tenta de novo um erro de pedido (4xx) e o devolve", async () => {

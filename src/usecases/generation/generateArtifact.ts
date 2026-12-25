@@ -4,7 +4,7 @@ import type { Usage } from "../../domain/generation/types.js";
 import type { PromptCatalog } from "../../ports/generation/PromptCatalog.js";
 import type { Provider } from "../../ports/generation/Provider.js";
 import { v1Catalog } from "../../prompts/index.js";
-import { addUsage, attemptUntilDone, type RetryOptions } from "./attempts.js";
+import { addUsage, attemptUntilDone, type RetryOptions, safely } from "./attempts.js";
 import { generateStructured } from "./generators/structured.js";
 import { DEFAULT_LANGUAGE } from "./Pipeline.js";
 
@@ -47,7 +47,7 @@ const toolName = (promptRef: string) =>
  * Lança o erro da última tentativa; prompt inexistente e modelo ausente falham logo, sem retentar.
  */
 export async function generateArtifact<T>(request: ArtifactRequest<T>): Promise<ArtifactResult<T>> {
-  const { promptRef, prompts } = request;
+  const { promptRef, prompts, onProgress } = request;
   if (!request.model) throw new MissingModelError();
   if (!prompts?.get(promptRef) && !v1Catalog.get(promptRef)) throw new PromptNotFoundError(promptRef);
 
@@ -80,7 +80,8 @@ export async function generateArtifact<T>(request: ArtifactRequest<T>): Promise<
         onUsage,
         prompts,
         params: request.params,
-        onProgress: request.onProgress,
+        // Sem callback, continua indefinido: é o que decide entre pedir ou não streaming.
+        onProgress: onProgress && ((partial) => safely("onProgress", { promptRef }, () => onProgress(partial))),
         feedback,
       }),
   });
