@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Falha de segurança / Security vulnerability
+    url: https://github.com/tklsn/generation-core/security/advisories/new
+    about: Relate em privado, nunca em issue pública. Please report privately.

@@ -1,12 +1,12 @@
-# Formato do projeto (`.deck.json`, v3 e v4)
+# Formato do projeto (JSON, v3 e v4)
 
-O arquivo que D.E.C.K, SofIA, Foz e, depois, Castor usam para trocar um projeto. É um JSON só, escrito por `exportProject(state, app)` e lido por `importProject(json)`. Sai com `schemaVersion: 3`, ou 4 quando o app acrescentou algo (ver [v4](#v4-projetos-com-passos-do-app)). Os schemas são `ExportV3Schema` e `ExportV4Schema`, em `src/export/schema.ts`; o apoio à decisão está em `src/domain/support.ts`.
+O arquivo que guarda um projeto ou o leva de um app para outro. É um JSON só, escrito por `exportProject(state, app?)` e lido por `importProject(json)`. Sai com `schemaVersion: 3`, ou 4 quando o app acrescentou algo (ver [v4](#v4-projetos-com-passos-do-app)). Os schemas são `ExportV3Schema` e `ExportV4Schema`, em `src/export/schema.ts`; o apoio à decisão está em `src/domain/support.ts`.
 
 ## O que vai no arquivo
 
 | Campo                                      | Conteúdo                                                                                                         |
 | ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------- |
-| `source`                                   | App que gerou o arquivo (`deck`, `sofia`, `castor`, `foz`) e o id do projeto lá                                  |
+| `source`                                   | App que gerou o arquivo e o id do projeto lá; só existe se `app` for informado (ver [`source`](#source))         |
 | `project`                                  | Id, título, prompt, idioma e data de criação                                                                     |
 | `generation`                               | Provedor, modelo, versão dos prompts e tokens gastos                                                             |
 | `status`                                   | Estado do que ainda não tem conteúdo                                                                             |
@@ -16,7 +16,13 @@ O arquivo que D.E.C.K, SofIA, Foz e, depois, Castor usam para trocar um projeto.
 | `support.decisions[]`                      | Pergunta, opções, critérios, notas, escolha, justificativa, datas e a matriz como estava na decisão              |
 | `support.assumptions[]`, `support.risks[]` | Premissas com seus vínculos; riscos com probabilidade e impacto de 1 a 3, `response` e `plan`                    |
 
-Nunca vão: chaves de API, dados de quem usa o app, preços, margens e créditos.
+`support` é preenchido pelo app: o pipeline não o gera nem o lê, só o leva junto com o projeto.
+
+**O que nunca é exportado:** chaves de API, os erros da geração (`state.errors`), o `extraContext` e os `originalId`. O formato também não tem campo para dados de quem usa o app, preços, autores nem histórico de revisões. O texto escrito pelo usuário e os [dados do app](#v4-projetos-com-passos-do-app) vão como estão.
+
+### `source`
+
+`source.app` aceita só quatro valores, em `PROJECT_APPS`: `deck`, `sofia`, `castor` e `foz`. São identificadores reservados a apps da TKLSN. Outro valor é recusado na importação. Se o seu app não é um deles, chame `exportProject(state)` sem o segundo argumento: o arquivo sai sem `source` e é importado do mesmo jeito.
 
 ## Regras
 
@@ -26,6 +32,7 @@ Nunca vão: chaves de API, dados de quem usa o app, preços, margens e créditos
 - **Erros:** versão desconhecida lança `UnsupportedSchemaVersionError`; arquivo inválido ou com campo extra, `InvalidExportError` com o caminho do campo.
 - **Os campos são copiados um a um** do estado (nunca `...state`), então uma chave de API guardada nele por engano não vai para o arquivo.
 - **Importar cria um projeto novo.** Os ids são trocados e o antigo fica em `originalId`; os vínculos de `support` seguem os ids novos. `preserveIds: true` mantém os do arquivo.
+- **Listas dos documentos não podem ser vazias.** Um documento que não tem o que pôr numa lista obrigatória deve ficar fora do arquivo.
 - **Vínculos são conferidos:** a opção escolhida, as notas e as premissas só podem apontar para itens que estão no arquivo.
 
 ## v4: projetos com passos do app
@@ -43,35 +50,3 @@ Nunca vão: chaves de API, dados de quem usa o app, preços, margens e créditos
 - **Um app com um pacote sem suporte ao v4 recusa o arquivo** e pede para atualizar.
 - **Cada app precisa [salvar `extras`](como-expandir.md#salvar-exportar-e-importar) no próprio banco.**
 - Sem opções, `importProject` devolve os extras como vieram. Com `importProject(json, { workflow })`, o `schema` de cada passo confere os extras que o workflow conhece, os documentos e o BDD; o que não bate é `InvalidExportError`. O `check` não roda. Isso vale também para v1 a v3: se o app tornou um campo obrigatório, um arquivo sem ele é recusado.
-
-## O que cada app não guarda
-
-| App   | Perde ou muda ao importar                                                                                                                                                                        |
-| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| SofIA | Prioridade da história (`must` a `wont`). Resposta e plano do risco entram no texto do risco. Quem decidiu não vem: o histórico começa em quem importou                                          |
-| Deck  | Guarda decisões, premissas, riscos e prioridades e os devolve ao exportar, mas ainda não os mostra em tela                                                                                       |
-| Foz   | Não guarda projetos: converte o arquivo em Markdown, com as decisões em `decisoes.md`. Ao converter do Strateegia, grava `projeto.deck.json` em v1, para Decks antigos lerem; ao importar, em v3 |
-
-O histórico de revisões e os autores não fazem parte do formato.
-
-## Castor (ainda não implementado)
-
-O formato já comporta o Castor. O mapa abaixo é o combinado para quando ele for ligado.
-
-| Castor                                | Arquivo                                                                                                     |
-| ------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| Nome do projeto                       | `project.title`                                                                                             |
-| Briefing                              | `project.prompt`; acima de 10 mil caracteres, vai para `expandedPrompt.overview`                            |
-| Escopo: dentro, fora, premissas       | `projectScope`; restrições e dependências entram como premissas, com prefixo                                |
-| Requisitos com prioridade             | `requirementDocument`; `must`, `should` e `could` viram alta, média e baixa; `wont` vai para fora do escopo |
-| Funcionalidades                       | `epics[]`                                                                                                   |
-| Histórias, critérios e prioridade     | `userStories[]`                                                                                             |
-| Componentes e justificativa do design | `projectArchitecture`                                                                                       |
-| Decisões de design                    | `support.decisions`, já decididas                                                                           |
-| Perguntas em aberto                   | `support.decisions` com `state: "OPEN"`                                                                     |
-| Riscos: baixo, médio, alto            | `support.risks` com 1, 2 e 3, mais `response` e `plan`                                                      |
-
-- O cliente é escolhido ao importar: não vai no arquivo.
-- **Nunca exportar:** custos, horas, margens, propostas, versões, dados do cliente e notas de reunião.
-- O Castor não guarda descrição do épico, subtarefas nem BDD.
-- Os documentos exigem listas com ao menos um item. Se faltar, omita o documento ou use "não informado".

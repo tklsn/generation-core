@@ -1,0 +1,65 @@
+name: Bug
+description: Algo não funciona como deveria / Something is not working
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Escreva em português ou inglês. / Portuguese or English are both fine.
+
+        **Não cole chaves de API nem dados confidenciais.** Confira também os logs e os projetos exportados: eles podem conter o seu prompt e os documentos gerados.
+
+        Falha de segurança? [Relate em privado](https://github.com/tklsn/generation-core/security/advisories/new).
+  - type: input
+    id: version
+    attributes:
+      label: Versão do pacote
+      description: A versão instalada de `@tklsn/generation-core`.
+      placeholder: "0.5.4"
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Provedor e modelo
+      description: Se o erro não depende do modelo, escreva "não se aplica".
+      placeholder: openai, gpt-4o-mini
+    validations:
+      required: true
+  - type: dropdown
+    id: profile
+    attributes:
+      label: Perfil
+      description: Sem a opção `profile`, vale o `default`.
+      options:
+        - default
+        - compact
+        - Não se aplica
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Passos ou código mínimo
+      description: O menor exemplo que mostra o problema. Se der, use o `MockProvider`.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Resultado esperado
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Resultado obtido
+      description: Inclua a mensagem de erro, sem chaves nem dados confidenciais. As falhas de cada passo ficam em `state.errors`.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Ambiente
+      description: Opcional. Versão do Node, Electron ou navegador, e sistema operacional.
+      placeholder: Node 22, macOS
