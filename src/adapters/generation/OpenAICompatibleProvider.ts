@@ -70,12 +70,9 @@ interface ModelMemory {
   refusedParts: Set<RemovablePart>;
 }
 
-interface ReplyOptions {
+interface ReplyOptions extends Pick<StructuredOptions, "onChunk" | "onUsage" | "signal"> {
   /** Saída estruturada: recusa e corte por tokens viram erro. */
   structured: boolean;
-  onChunk?: (accumulated: string) => void;
-  onUsage?: (usage: Usage) => void;
-  signal?: AbortSignal;
 }
 
 /** O JSON da resposta; sem JSON, devolve o texto como veio e quem chama decide. */
@@ -234,33 +231,28 @@ export class OpenAICompatibleProvider implements Provider {
   }
 
   /** Os argumentos da tool ou, se o modelo a ignorou, o texto. */
-  private async complete(params: Params, { structured, onChunk, onUsage, signal }: ReplyOptions): Promise<string> {
+  private async complete(params: Params, options: ReplyOptions): Promise<string> {
     const withSampling = { ...this.options.sampling, ...params };
-    const reply = onChunk
-      ? await this.replyInStream(withSampling, onChunk, onUsage, signal)
-      : await this.replyAtOnce(withSampling, onUsage, signal);
-    if (structured) assertComplete(reply.finishReason, reply.refusal);
+    const reply = options.onChunk
+      ? await this.replyInStream(withSampling, options)
+      : await this.replyAtOnce(withSampling, options);
+    if (options.structured) assertComplete(reply.finishReason, reply.refusal);
     return reply.toolArguments || reply.content;
   }
 
-  private async replyAtOnce(params: Params, onUsage: ReplyOptions["onUsage"], signal?: AbortSignal): Promise<Reply> {
+  private async replyAtOnce(params: Params, { onUsage, signal }: ReplyOptions): Promise<Reply> {
     const send = () => this.client.chat.completions.create(params, { timeout: this.timeoutMs, signal });
     const response = await this.retryOnce(send, signal);
     return readResponse(response, onUsage);
   }
 
   // O timeout do SDK cobre só até os headers (load JIT + prompt); depois vale o limite de `stopWhenIdle`.
-  private async replyInStream(
-    params: Params,
-    onChunk: (accumulated: string) => void,
-    onUsage: ReplyOptions["onUsage"],
-    signal?: AbortSignal,
-  ): Promise<Reply> {
+  private async replyInStream(params: Params, { onChunk, onUsage, signal }: ReplyOptions): Promise<Reply> {
     // Depois do primeiro texto não dá para repetir: quem chama já recebeu parte da resposta.
     let started = false;
     const onText = (accumulated: string) => {
       started = true;
-      onChunk(accumulated);
+      onChunk?.(accumulated);
     };
 
     const readReply = async () => {
