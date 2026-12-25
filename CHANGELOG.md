@@ -1,6 +1,34 @@
 # Changelog
 
 
+## v0.5.5
+
+[compare changes](https://github.com/tklsn/generation-core/compare/v0.5.4...v0.5.5)
+
+### 🚀 Enhancements
+
+- **provider:** O app define os cabeçalhos em `defaultHeaders` ([b6e2909](https://github.com/tklsn/generation-core/commit/b6e2909))
+
+### 🩹 Fixes
+
+- Tipos corretos para `require`, licença MIT e metadados públicos ([4031c2f](https://github.com/tklsn/generation-core/commit/4031c2f))
+
+### 💅 Refactors
+
+- Tira referências a projetos aposentados e códigos internos ([a568504](https://github.com/tklsn/generation-core/commit/a568504))
+
+### 📖 Documentation
+
+- README para quem é de fora e guias de contribuição e segurança ([b4addb5](https://github.com/tklsn/generation-core/commit/b4addb5))
+
+### 🤖 CI
+
+- Permissões mínimas e gitleaks nos PRs ([b155867](https://github.com/tklsn/generation-core/commit/b155867))
+
+### ❤️ Contributors
+
+- Sidney Alex
+
 ## v0.5.4
 
 [compare changes](https://github.com/tklsn/generation-core/compare/v0.5.3...v0.5.4)

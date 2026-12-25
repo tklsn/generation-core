@@ -1,6 +1,6 @@
 {
   "name": "@tklsn/generation-core",
-  "version": "0.5.4",
+  "version": "0.5.5",
   "description": "Pipeline de geração de artefatos (contexto, requisitos, plano, escopo, arquitetura, épicos, histórias e BDD) com modelos de linguagem.",
   "keywords": [
     "ai",
