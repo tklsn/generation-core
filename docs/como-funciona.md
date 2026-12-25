@@ -236,11 +236,11 @@ Fala o protocolo Chat Completions, o que cobre todos os provedores acima. Pontos
 
 - **Estratégias em cascata.** Começa pelo modo do provedor (`schema` ou `tool`). Se o servidor **recusar o pedido** (HTTP 400/422, ou 404 do OpenRouter), tenta a próxima: `schema` → `tool` (`tool_choice: "required"`) → `tool` com `"auto"` → só texto, com o JSON Schema escrito na mensagem. A estratégia que funcionou fica guardada por modelo.
 - **Adaptação ao servidor.** Quando a mensagem de erro diz que o servidor não aceita algo removível (papel `system`, `parallel_tool_calls`, `stream_options`), o pacote tira aquilo e repete, uma vez por item e por modelo.
-- **Streaming.** Com `onChunk`, a resposta vem em stream e o texto parcial é entregue acumulado. O timeout do SDK cobre só até os cabeçalhos (carga do modelo no LM Studio); depois o stream corre livre.
+- **Streaming.** Com `onChunk`, a resposta vem em stream e o texto parcial é entregue acumulado. O timeout cobre até a resposta começar (carga do modelo no LM Studio) e, depois, o tempo entre um pedaço e outro: se o stream parar por 10 min, a conexão é cortada e vira erro de timeout.
 - **Raciocínio.** O conteúdo entre `<think>…</think>` é removido, inclusive um `<think>` ainda aberto durante o stream.
 - **Recusa e corte.** Em saída estruturada, recusa do modelo vira `ModelRefusalError` e resposta cortada por `max_tokens` vira `ResponseTruncatedError` (em vez de um "JSON inválido" confuso).
 - **Modo estrito da OpenAI.** O schema é ajustado (`schema.ts`) e os `null` dos campos opcionais são removidos na volta.
-- **Tentativas de rede.** Falha transitória (conexão, 429, 502 ou mais) é repetida uma vez após 2 s. Timeout (10 min por chamada) não é repetido.
+- **Tentativas de rede.** Falha transitória (conexão, 429, 502 ou mais) é repetida uma vez após 2 s, ou após o tempo que o servidor pedir em `Retry-After` (até 60 s). Timeout (10 min por chamada) não é repetido.
 
 ### `MockProvider`
 
@@ -283,7 +283,7 @@ Para saber o gasto de uma execução, subtraia o total anterior.
 | `ResponseTruncatedError`                               | cortada pelo limite de tokens                            | sim                           |
 | `ModelRefusalError`                                    | o modelo recusou responder                               | sim                           |
 | erros HTTP 4xx do provedor                             | pedido inválido, chave errada, modelo inexistente        | não                           |
-| timeout                                                | passou de 10 minutos                                     | não                           |
+| timeout                                                | 10 minutos sem resposta ou sem texto novo no stream      | não                           |
 | `MissingModelError`                                    | sem `model` nas opções nem em `state.model`              | lança                         |
 | `PromptNotFoundError`, `PromptLocaleNotAvailableError` | prompt ou idioma inexistente                             | lança                         |
 | `InvalidExportError`, `UnsupportedSchemaVersionError`  | importação de arquivo inválido                           | lança                         |

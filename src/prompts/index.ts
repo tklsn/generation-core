@@ -73,10 +73,14 @@ export function getPrompt(
   const entry = entries[key];
   if (!entry) throw new PromptNotFoundError(key);
 
-  const header = stripMarkdownInstructions(interpolate(entry.prompts.header, params));
-  const loopHints = (entry.prompts.loop ?? [])
-    .map((step) => stripMarkdownInstructions(interpolate(step, params)))
-    .join("\n\n");
+  // O contexto entra só depois da limpeza: ela é para o nosso texto, não para o material do usuário.
+  const { context = "", ...ownParams } = params;
+  const renderOwn = (template: string) => {
+    const cleaned = stripMarkdownInstructions(interpolate(template, { ...ownParams, context: "%{context}%" }));
+    return interpolate(cleaned, { context });
+  };
+  const header = renderOwn(entry.prompts.header);
+  const loopHints = (entry.prompts.loop ?? []).map(renderOwn).join("\n\n");
 
   return [header, loopHints, DETAIL_INSTRUCTION].filter(Boolean).join("\n\n");
 }

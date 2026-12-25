@@ -11,6 +11,21 @@ export function isTransient(error: unknown): boolean {
   return false;
 }
 
+// Limites por minuto cabem aqui; esperar mais que isso (cota diária) só atrasaria o erro.
+const MAX_REQUESTED_WAIT_MS = 60_000;
+
+/** Quanto o servidor pediu para esperar, em ms (`retry-after-ms`, ou `Retry-After` em segundos ou data). */
+export function requestedWaitMs(error: unknown): number | undefined {
+  const headers = error instanceof OpenAI.APIError ? (error.headers as Headers | undefined) : undefined;
+  const inMs = headers?.get("retry-after-ms");
+  const retryAfter = headers?.get("retry-after");
+  if (!inMs && !retryAfter) return undefined;
+
+  let wait = Number(inMs || Number(retryAfter) * 1000);
+  if (Number.isNaN(wait)) wait = Date.parse(retryAfter!) - Date.now();
+  return wait > 0 && wait <= MAX_REQUESTED_WAIT_MS ? wait : undefined;
+}
+
 // Partes do pedido que dá para tirar quando o servidor reclama delas.
 export const REMOVABLE = {
   stream_options: /stream_options|include_usage/,

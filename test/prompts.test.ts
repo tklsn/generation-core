@@ -51,6 +51,15 @@ describe("prompts v1 pt-BR", () => {
     expect(text).not.toContain("%{");
   });
 
+  it("não altera o material do usuário ao limpar o texto dos prompts", () => {
+    const context = "Exportar relatórios em markdown e em PDF.\n\n\n\nResponda em markdown. Usar %{lang}% no modelo.";
+    for (const key of listPromptKeys()) {
+      const text = getPrompt(key, { context, general_instructions: "IDIOMA", lang: "pt-BR" });
+      expect(text, key).toContain(context);
+      expect(text.replace(context, ""), key).not.toMatch(/em markdown/i);
+    }
+  });
+
   it("en-US ainda não existe (D6): erro claro, sem fallback silencioso", () => {
     expect(() => getPrompt("sofia:starter:epic-map", {}, "en-US")).toThrow(PromptLocaleNotAvailableError);
   });
