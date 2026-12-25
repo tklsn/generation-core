@@ -1,5 +1,4 @@
 import type { OutputIssue } from "./domain/errors.js";
-import type { FunctionDefinition } from "./domain/generation/types.js";
 
 type JsonRecord = Record<string, unknown>;
 
@@ -54,39 +53,6 @@ export function extractJson(raw: string): string | null {
   }
 }
 
-function findProblem(value: unknown, schema: JsonRecord | undefined, path: string): string | null {
-  const problem = `campo "${path || "(raiz)"}" vazio ou ausente`;
-  switch (schema?.type) {
-    case "string":
-      return typeof value === "string" && normalizeText(value) ? null : problem;
-    case "array": {
-      const items = schema.items as JsonRecord | undefined;
-      if (!Array.isArray(value)) return problem;
-      // Basta um item bom. Se nenhum for, o motivo é o do primeiro item (aponta o campo exato, para o modelo corrigir).
-      let first: string | null = null;
-      for (let i = 0; i < value.length; i++) {
-        const inner = findProblem(value[i], items, `${path}[${i}]`);
-        if (!inner) return null;
-        first ??= inner;
-      }
-      return first ?? problem;
-    }
-    case "object": {
-      if (!value || typeof value !== "object" || Array.isArray(value)) return problem;
-      const properties = (schema.properties ?? {}) as Record<string, JsonRecord>;
-      for (const key of (schema.required ?? []) as string[]) {
-        const inner = findProblem((value as JsonRecord)[key], properties[key], path ? `${path}.${key}` : key);
-        if (inner) return inner;
-      }
-      return null;
-    }
-    default:
-      if (!schema && typeof value === "string") return normalizeText(value).length >= 4 ? null : problem;
-      if (!schema && Array.isArray(value)) return value.length > 0 ? null : problem;
-      return value === null || value === undefined ? problem : null;
-  }
-}
-
 // Modelos pequenos copiam o molde do prompt ("<condição>") ou entram em loop ("usaremos", "usaremos"...).
 const PLACEHOLDER =
   /^(\s*(<[^>]*>|\[[^\]]*\]|\{[^}]*\}|\([^)]*\))\s*|(o |a )?(benefício|condição|ação|resultado esperado|papel|comportamento|json|resultado|texto|exemplo|nome( da funcionalidade| do cenário)?|descrever a funcionalidade))[.:]?\s*$/i;
@@ -115,69 +81,4 @@ export function findJunk(value: unknown, path: (string | number)[] = []): Output
     }
   }
   return null;
-}
-
-export function describeToolResultProblem(raw: string, toolDefinition: FunctionDefinition): string | null {
-  const parsed = parseJsonObject(raw);
-  if (!parsed) return "JSON inválido";
-  const junk = findJunk(parsed);
-  return findProblem(parsed, toolDefinition.parameters, "") ?? (junk && describeIssues([junk]));
-}
-
-export function isStructuredToolResultAcceptable(raw: string, toolDefinition: FunctionDefinition): boolean {
-  return describeToolResultProblem(raw, toolDefinition) === null;
-}
-
-function closeAndParse(text: string, stack: string, inString: boolean): unknown {
-  let out = text;
-  if (inString) {
-    if (out.endsWith("\\")) out = out.slice(0, -1);
-    out += '"';
-  }
-  out = out.trimEnd();
-  if (out.endsWith(",")) out = out.slice(0, -1);
-  if (out.endsWith(":")) out += "null";
-  for (let i = stack.length - 1; i >= 0; i--) out += stack[i] === "{" ? "}" : "]";
-  try {
-    return JSON.parse(out);
-  } catch {
-    return undefined;
-  }
-}
-
-/**
- * Melhor esforço para ler um JSON objeto ainda incompleto (streaming): fecha
- * strings/objetos/arrays abertos e, se ainda inválido, volta para a última
- * vírgula segura. Retorna null se não houver objeto legível.
- */
-export function parsePartialJson(raw: string): JsonRecord | null {
-  const text = raw.trim();
-  if (!text.startsWith("{")) return null;
-
-  let stack = "";
-  let inString = false;
-  let escaped = false;
-  const commas: { index: number; stack: string }[] = [];
-
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i]!;
-    if (inString) {
-      if (escaped) escaped = false;
-      else if (ch === "\\") escaped = true;
-      else if (ch === '"') inString = false;
-      continue;
-    }
-    if (ch === '"') inString = true;
-    else if (ch === "{" || ch === "[") stack += ch;
-    else if (ch === "}" || ch === "]") stack = stack.slice(0, -1);
-    else if (ch === ",") commas.push({ index: i, stack });
-  }
-
-  let parsed = closeAndParse(text, stack, inString);
-  for (let i = commas.length - 1; i >= 0 && parsed === undefined; i--) {
-    const c = commas[i]!;
-    parsed = closeAndParse(text.slice(0, c.index), c.stack, false);
-  }
-
-  return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as JsonRecord) : null;
 }
