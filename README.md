@@ -13,10 +13,10 @@ O pacote **não** acessa banco, IndexedDB, Electron nem DOM. Ele recebe um prove
 Explicação completa da arquitetura, dos perfis e dos provedores: [docs/como-funciona.md](docs/como-funciona.md).
 
 - **Estado** (`PipelineState`): um objeto simples com os documentos, os épicos (com histórias e BDD), o status de cada artefato e o último erro. O pacote o altera no lugar e chama `onChange(state)` a cada mudança. É onde você persiste.
-- **`runPipeline(state, opts)`** roda ou continua: pula o que está em `SUCCESS` e tenta de novo o que falhou. Cada artefato tem 1 + 2 tentativas. Se um documento falhar, o pipeline para (`status = FAILURE`, motivo em `state.errors`). Falha de artefato **não lança**; só erro de uso (ex.: sem modelo).
+- **`runPipeline(state, opts)`** roda ou continua: pula o que está em `SUCCESS` e tenta de novo o que falhou. Cada artefato tem 1 + 2 tentativas; pedido recusado (4xx, menos 408 e 429) e timeout não são repetidos. Se um documento falhar, o pipeline para (`status = FAILURE`, motivo em `state.errors`). Falha de artefato **não lança**; só erro de uso (ex.: sem modelo) ou erro lançado pelo seu `onChange`.
 - **`retryArtifact(state, opts, kind, epicId?)`** refaz um artefato reaproveitando o que veio antes. Refazer um documento apaga os seguintes e os épicos; `userStories` e `bdd` refazem só aquele artefato (num épico ou em todos). Passe outro `provider` para trocar de provedor.
-- **Saída estruturada**: cada provedor começa no seu modo (`response_format` json_schema ou function calling sem chamadas em paralelo). Se o servidor recusar o pedido, cai para tool com `tool_choice: "auto"` e, por último, para o schema escrito na mensagem. Recusa e corte por tokens viram `ModelRefusalError` e `ResponseTruncatedError`. Vale para APIs compatíveis com Chat Completions.
-- **Máquina de estados** (`src/domain/generation/machine.ts`): `START`, `SUCCEED`, `FAIL` e `RESET` são as únicas mudanças de status. Ordem: documentos, épicos, todo o BDD, todas as histórias.
+- **Saída estruturada**: cada provedor começa no seu modo (`response_format` json_schema ou function calling sem chamadas em paralelo). Se o servidor recusar o pedido, cai para tool com `tool_choice: "auto"` e, por último, para o schema escrito na mensagem. O formato que funcionou fica guardado por modelo, enquanto o provedor existir. Recusa e corte por tokens viram `ModelRefusalError` e `ResponseTruncatedError`. Vale para APIs compatíveis com Chat Completions.
+- **Máquina de estados** (`src/domain/generation/machine.ts`): `START`, `SUCCEED`, `FAIL` e `RESET` são as únicas mudanças de status. Ordem: documentos, épicos, todo o BDD, todas as histórias. Com `concurrency` maior que 1, as histórias de um épico esperam só o BDD dele.
 - **Onde fica cada coisa:** `src/usecases/generation/Pipeline.ts` cuida só de ordem, retentativas e estado. Quem gera o conteúdo é um _gerador_ por perfil, em `generators/` (`structured.ts` para `default`, `compact.ts` para `compact`). O provedor OpenAI e compatíveis está em `src/adapters/generation/` (a classe) e `openai/` (texto, mensagens e classificação de erros). Provedor novo = implementar `Provider`; perfil novo = um `Generator`.
 
 ```ts
@@ -43,6 +43,8 @@ await runPipeline(state, {
   contextMode: "accumulated", // ou "previous" (ver abaixo)
   onChange: (s) => save(s), // persistência é sua
   onProgress: (kind, partial, epicId) => {}, // texto parcial (streaming)
+  onError: ({ key, attempt, willRetry, error }) => {}, // cada tentativa que falha
+  concurrency: 4, // épicos em paralelo; em servidor local, deixe 1
 });
 
 // algo falhou? corrija o provedor/modelo e refaça só o que falhou
@@ -52,9 +54,20 @@ const file = exportProject(state); // JSON versionado (schemaVersion 3; importa 
 const copy = importProject(file); // ids novos; { preserveIds: true } mantém os ids
 ```
 
-### Perfil `compact` (modelos pequenos e locais)
+Erro lançado por `onProgress` ou `onError` vai para o console e não derruba a geração.
 
-Passe `profile: "compact"` em `runPipeline`/`retryArtifact`. Sem ele, vale o perfil `default`, que pede o artefato inteiro em uma chamada.
+### Perfis
+
+| Perfil             | Como pede                         | Quando usar                                   |
+| ------------------ | --------------------------------- | --------------------------------------------- |
+| `default` (padrão) | o artefato inteiro em uma chamada | provedor remoto, ou modelo local que dê conta |
+| `compact`          | um campo por chamada              | modelo local pequeno, ou com contexto pequeno |
+
+Num modelo remoto, o `compact` gasta mais sem ganho claro: no `gpt-6-luna`, cerca de 4 vezes mais tokens de entrada. Medições em [docs/benchmark.md](docs/benchmark.md).
+
+### Perfil `compact`
+
+Passe `profile: "compact"` em `runPipeline`/`retryArtifact`:
 
 ```ts
 const provider = createProvider({ provider: "lmstudio" });
@@ -73,20 +86,6 @@ Um modelo pequeno se perde, ou passa do limite de tokens, ao preencher um artefa
 - Precisa de um modelo que preencha JSON Schema. Os minúsculos, como `granite4:350m`, deixaram de ser suportados.
 - O material precisa caber no contexto do modelo: nada é cortado nem resumido.
 - Modelo pequeno ainda perde parte do material no caminho até os épicos. Revise antes de usar.
-
-As medições estão em [`docs/benchmark.md`](docs/benchmark.md).
-
-#### Medições do perfil `default`
-
-Ideia: "app de controle de gastos pessoais com metas mensais e relatórios". Uma execução por linha.
-
-| Modelo          | Resultado                               | Épicos | Histórias | Texto (caracteres) | Tempo  |
-| --------------- | --------------------------------------- | ------ | --------- | ------------------ | ------ |
-| `gpt-4o-mini`   | completo                                | 8      | 50        | 96 mil             | 232 s  |
-| `gpt-5.4-mini`  | completo                                | 12     | 215       | 1,1 milhão         | 971 s  |
-| `gpt-5.4-nano`  | completo                                | 13     | 179       | 978 mil            | 1464 s |
-| `gpt-5-nano`    | completo                                | 12     | 146       | 344 mil            | 1729 s |
-| `granite4:350m` | falhou (resposta em repetição, cortada) | —      | —         | —                  | 182 s  |
 
 ### LM Studio em outra máquina
 
@@ -127,7 +126,7 @@ await runPipeline(state, {
 
 ### Proteções contra respostas ruins
 
-- No perfil `default`, respostas com molde copiado ("benefício", "condição"), palavra em loop ou item repetido são rejeitadas, e a retentativa devolve ao modelo a resposta ruim com o motivo.
+- Respostas com molde copiado ("benefício", "condição"), palavra em loop ou item repetido são rejeitadas nos dois perfis. Só o trecho ruim é pedido de novo, com o motivo.
 - `ollama` e `lmstudio` enviam `max_tokens: 2048`; sem isso, um modelo em loop só para no timeout de 10 min.
 - Em texto livre (`chat`), `ollama` e `lmstudio` usam `temperature: 0.2`. Na saída estruturada, temperatura baixa e `frequency_penalty` fizeram o `granite4:350m` entrar em loop, então vale o padrão do servidor.
 
@@ -154,7 +153,7 @@ O texto parcial do streaming (`onProgress`) continua sendo string e não deve se
 
 ### `concurrency`
 
-Quantos passos de épico (BDD e histórias) rodam ao mesmo tempo, em `runPipeline` e `retryArtifact`. O padrão é 1. Com um provedor remoto, `concurrency: 4` encurta bastante projetos com muitos épicos. Os documentos e a lista de épicos continuam em série, e as histórias de um épico sempre esperam o BDD dele.
+Quantos passos de épico (BDD e histórias) rodam ao mesmo tempo, em `runPipeline` e `retryArtifact`. O padrão é 1. Com um provedor remoto, `concurrency: 4` encurta bastante projetos com muitos épicos: no `gpt-6-luna`, o BDD e as histórias de 4 épicos levaram 127 s, contra 504 s em série (uma execução de cada). Os documentos e a lista de épicos continuam em série, e as histórias de um épico sempre esperam o BDD dele.
 
 Um valor alto pode esbarrar no limite de requisições do provedor (erro 429). Servidor local costuma atender um pedido por vez: deixe em 1. Com mais de 1, `onProgress` intercala textos de épicos diferentes; use o `epicId` para separá-los.
 
