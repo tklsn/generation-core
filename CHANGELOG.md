@@ -1,6 +1,23 @@
 # Changelog
 
 
+## v0.5.1
+
+[compare changes](https://github.com/tklsn/generation-core/compare/v0.5.0...v0.5.1)
+
+### 🩹 Fixes
+
+- Preserva o briefing, respeita o Retry-After e corta stream parado ([6f68f00](https://github.com/tklsn/generation-core/commit/6f68f00))
+- Corrige nove falhas no reparo e na leitura das respostas ([8819490](https://github.com/tklsn/generation-core/commit/8819490))
+
+### 💅 Refactors
+
+- Uma fonte só para o schema de cada documento ([6cb9a14](https://github.com/tklsn/generation-core/commit/6cb9a14))
+
+### ❤️ Contributors
+
+- Sidney Alex
+
 ## v0.5.0
 
 [compare changes](https://github.com/tklsn/generation-core/compare/v0.4.0...v0.5.0)
