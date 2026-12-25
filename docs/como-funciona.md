@@ -1,6 +1,6 @@
 # Como o `@tklsn/generation-core` funciona
 
-Este documento explica o pacote por dentro: o que ele faz, como o código está organizado, o que acontece em cada chamada e onde mexer para estender. O uso (instalação, exemplos, opções) está no [README](../README.md); as medições por modelo estão em [benchmark.md](benchmark.md); o passo a passo de cada fluxo e de cada classe, em [howtowork.md](howtowork.md).
+Este documento explica o pacote por dentro: o que ele faz, como o código está organizado, o que acontece em cada chamada e onde mexer para estender. O uso (instalação, exemplos, opções) está no [README](../README.md); as medições por modelo estão em [benchmark.md](benchmark.md); o passo a passo de cada fluxo e de cada classe, em [howtowork.md](howtowork.md); como um app adiciona passos, em [como-expandir.md](como-expandir.md).
 
 ## 1. O que o pacote faz
 
@@ -33,7 +33,7 @@ src/
 │  └─ generation/
 │     ├─ types.ts           PipelineState, Epic, UserStory, Usage, status
 │     ├─ schemas.ts         schemas zod de cada saída do modelo (fonte única)
-│     ├─ steps.ts           a lista de passos, ordem e contexto de cada um
+│     ├─ steps.ts           os passos do pacote, o contexto e onde cada um grava
 │     └─ machine.ts         a máquina de estados de status
 ├─ ports/generation/        contratos
 │  ├─ Provider.ts           interface que todo provedor implementa
@@ -42,12 +42,14 @@ src/
 ├─ usecases/UseCase.ts      classe base dos casos de uso
 ├─ usecases/generation/     o que o pacote faz
 │  ├─ Pipeline.ts           ordem, retentativas, contagem de tokens
+│  ├─ workflow.ts           a lista de passos e suas regras de montagem
 │  ├─ state.ts              cria o estado e desfaz artefatos para refazer
 │  ├─ generateArtifact.ts   um artefato avulso, fora do pipeline
 │  ├─ attempts.ts           o que o pipeline e o generateArtifact usam nas retentativas
 │  ├─ validate.ts           validação e reparo progressivo
 │  └─ generators/           um gerador por perfil
 │     ├─ types.ts           contrato Generator
+│     ├─ profile.ts         escolhe o gerador pelo profile
 │     ├─ structured.ts      perfil "default"
 │     └─ compact.ts         perfil "compact" (modelos locais pequenos)
 ├─ adapters/generation/     implementações dos contratos
@@ -55,8 +57,8 @@ src/
 │  ├─ openai/               mensagens, leitura da resposta e classificação de erros do provedor
 │  ├─ providers.ts          createProvider: configuração de cada serviço
 │  └─ MockProvider.ts       provedor simulado, para testes
-├─ prompts/                 prompts versionados (v1 e v2, pt-BR)
-├─ export/                  exportação e importação de projetos (v1, v2 e v3)
+├─ prompts/                 prompts versionados (v1 e v2, pt-BR) e texts.ts, os demais textos
+├─ export/                  exportação e importação de projetos (v1 a v4)
 ├─ json.ts                  leitura do JSON das respostas
 ├─ junk.ts                  detector de molde copiado, loop e itens repetidos
 ├─ sleep.ts                 espera que o cancelamento interrompe
@@ -73,7 +75,8 @@ src/
 | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | `id`, `title`, `prompt`, `language`, `createdAt`, `provider`, `model` | Identificação e entrada. `language` é o idioma de **saída**.                                                                               |
 | `documents`                                                           | Os cinco documentos, como objetos tipados (`expandedPrompt`, `requirementDocument`, `projectPlan`, `projectScope`, `projectArchitecture`). |
-| `epics`                                                               | Cada épico tem `name`, `description`, `features`, `bdd`, `userStories` e o status dos seus dois artefatos.                                 |
+| `epics`                                                               | Cada épico tem `name`, `description`, `features`, `bdd`, `userStories`, o status desses dois e os `extras`.                                |
+| `extras`                                                              | Resultado e status dos passos do app, pelo `kind`.                                                                                         |
 | `status`                                                              | Status de cada documento e dos épicos.                                                                                                     |
 | `errors`                                                              | A última mensagem de erro por passo (`bdd:<epicId>` para os de épico).                                                                     |
 | `usage`                                                               | Total de tokens de entrada e saída gastos no projeto (ver seção 10).                                                                       |
@@ -99,20 +102,19 @@ stateDiagram-v2
 
 ## 4. Os passos
 
-`domain/generation/steps.ts` transforma o estado em uma lista ordenada de **passos** (`listSteps`). Um passo é um objeto com tudo o que o gerador precisa:
+`listSteps`, em `domain/generation/steps.ts`, liga as definições de um `Workflow` ao estado e devolve a lista ordenada de **passos**. Um passo tem:
 
-- `kind`: o artefato (`expandedPrompt`, ..., `epics`, `bdd`, `userStories`);
+- `definition`: a `StepDefinition` (`kind`, `scope`, `promptRef`, `name`, `description`, `schema`, `uses`);
 - `epicId`: presente só nos passos por épico;
-- `promptRef`, `name`, `description`: qual prompt usar e como a tool se chama;
-- `schema`: o schema zod que valida e tipa a saída;
+- `status()` e `send(evento)`: leem e mudam o status;
 - `context(mode)`: o texto de contexto montado a partir do estado;
-- `save(value)`: grava no estado o objeto já validado.
+- `save(value)` e `clear()`: gravam o objeto já validado, ou o apagam para refazer.
 
-A ordem é fixa: os 5 documentos, os épicos, **todo** o BDD, **todas** as histórias. O BDD vem antes porque as histórias o usam como contexto. Os passos por épico só aparecem depois que os épicos existem, por isso a lista é refeita a cada volta do pipeline.
+A ordem é a do workflow. No padrão: os 5 documentos, os épicos, **todo** o BDD, **todas** as histórias. O BDD vem antes porque as histórias o usam como contexto. Os passos por épico só aparecem depois que os épicos existem, por isso a lista é refeita a cada volta do pipeline.
 
 ### Contexto (`contextMode`)
 
-Cada passo recebe parte do que já foi gerado:
+Cada passo recebe o que seu `uses` lista (ou `usesPrevious`; ver [o que entra no contexto](como-expandir.md#o-que-entra-no-contexto)). Nos passos do pacote:
 
 - `"accumulated"` (padrão no perfil `default`): nos documentos e nos épicos, o prompt original e todos os artefatos anteriores; no BDD e nas histórias, a descrição e as funcionalidades do épico (as histórias recebem também o BDD). É o comportamento do D.E.C.K.
 - `"previous"` (padrão no perfil `compact`): nos documentos, só o artefato imediatamente anterior; nos épicos, só o contexto ampliado; no BDD e nas histórias, só a descrição do épico. É o comportamento do sofia-engine, e gasta menos tokens.
@@ -129,7 +131,7 @@ para sempre:
   se falhou e é um passo do projeto (documento ou épicos): para
 ```
 
-Com `concurrency` maior que 1, os passos de épico rodam vários por vez. As histórias esperam o BDD do mesmo épico; os passos do projeto continuam em série.
+Com `concurrency` maior que 1, os passos de épico rodam vários por vez. Cada um espera os do mesmo épico que cita; os passos do projeto continuam em série. Os passos de projeto colocados depois dos de épico só rodam se todos os de épico terminaram.
 
 - Retoma de onde parou: passos em `SUCCESS` são pulados. Rodar de novo depois de uma falha só refaz o que falhou.
 - Falha de **documento** ou de **épicos** para o pipeline (os passos seguintes dependem deles). Falha de **BDD** ou **histórias** de um épico não para: os outros épicos continuam. Sem o BDD, as histórias que o usariam como contexto ficam para a execução seguinte.
@@ -152,11 +154,13 @@ Se a resposta veio ruim (`IncompleteResponseError`), a retentativa **inclui a re
 
 Refaz um artefato e **só o que depende dele**:
 
-| Refazer                | Apaga e refaz                                                 |
-| ---------------------- | ------------------------------------------------------------- |
-| um documento           | esse documento, os seguintes, os épicos (com histórias e BDD) |
-| `epics`                | os épicos (com histórias e BDD)                               |
-| `bdd` ou `userStories` | só esse artefato, no épico `epicId` ou em todos               |
+| Refazer                | Apaga e refaz                                             |
+| ---------------------- | --------------------------------------------------------- |
+| um documento           | esse documento, os passos de projeto seguintes, os épicos |
+| `epics`                | os épicos (com histórias e BDD)                           |
+| `bdd` ou `userStories` | só esse artefato, no épico `epicId` ou em todos           |
+
+Os [passos do app](como-expandir.md#refazer-um-passo) seguem a mesma regra, conforme o `scope`.
 
 Aceita outro `provider` em `options`, para trocar de modelo na retentativa.
 
@@ -164,9 +168,9 @@ Aceita outro `provider` em `options`, para trocar de modelo na retentativa.
 
 `generators/structured.ts`. É o perfil para modelos capazes.
 
-1. **Prompt.** `getPrompt(step.promptRef, { context, general_instructions, lang })` monta o texto (prompts versionados em `src/prompts/v2/pt-BR`). A instrução de idioma entra aqui.
+1. **Prompt.** `buildPrompt` monta o texto: catálogo do app, depois o `prompt` do passo, depois `src/prompts/v2/pt-BR`. A instrução de idioma entra aqui.
 2. **Chamada tipada.** `chatStructured` converte o schema zod em JSON Schema e pede ao provedor um objeto naquele formato. Se o provedor implementa `chatWithStructuredOutput`, usa; senão cai em `chatWithTool` + zod (provedores antigos continuam funcionando).
-3. **Validação.** `validate` roda o zod (forma, campos vazios) e depois `findJunk` (`junk.ts`), que detecta:
+3. **Validação.** `validate` roda o zod (forma, campos vazios) e depois `findJunk` (`junk.ts`), com os `filters` do app; no artefato inteiro, também o `check` do passo. `findJunk` detecta:
    - texto copiado do molde do prompt (`<descrição>`, ou só "benefício");
    - palavra repetida em loop ("etc etc etc etc");
    - uma lista que só repete o mesmo item. Se ela tem outros itens, as cópias (três ou mais) são descartadas sem perguntar ao modelo.
@@ -201,7 +205,7 @@ Com todos os artefatos no contexto, o pedido dos épicos ocupou 8.089 dos 8.192 
 
 ### Por que a segunda pergunta
 
-O BDD e as histórias só recebem a descrição do épico. Um fato do material que não entra na lista de épicos não volta mais. Por isso `addMissing` roda só nas duas listas que alimentam o resto (`KEY_LISTS`): as funcionalidades do primeiro documento e os épicos. São duas chamadas a mais por projeto.
+O BDD e as histórias só recebem a descrição do épico. Um fato do material que não entra na lista de épicos não volta mais. Por isso `addMissing` roda só nas duas listas que alimentam o resto (o `keyList` do passo): as funcionalidades do primeiro documento e os épicos. São duas chamadas a mais por projeto.
 
 Ela é um extra: se a resposta vier ruim, fica a lista que já existe. As medições estão em [`benchmark.md`](benchmark.md).
 
@@ -255,7 +259,7 @@ Provedor sem rede para testes. Por padrão responde com um JSON mínimo válido 
 
 ## 9. Prompts
 
-`src/prompts/` guarda os prompts versionados (`v2/pt-BR` é o que o pacote usa; `v1/pt-BR` guarda os originais). `getPrompt(chave, parâmetros, locale?, catálogo?)` monta o texto e `getToolDefinition(chave)` devolve a tool. Pedir um idioma que não existe lança `PromptLocaleNotAvailableError`. Texto novo de prompt = nova versão, para não mudar silenciosamente o comportamento de projetos já gerados.
+`src/prompts/` guarda os prompts versionados (`v2/pt-BR` é o que o pacote usa; `v1/pt-BR` guarda os originais) e `texts.ts`, os outros textos enviados ao modelo. `getPrompt(chave, parâmetros, locale?, catálogo?)` monta o texto e `getToolDefinition(chave)` devolve a tool. Pedir um idioma que não existe lança `PromptLocaleNotAvailableError`. Texto novo de prompt = nova versão, para não mudar silenciosamente o comportamento de projetos já gerados.
 
 Os **schemas** das saídas moram em `domain/generation/schemas.ts` e são a fonte única: dele saem o JSON Schema enviado ao modelo, a validação e os tipos do estado.
 
@@ -275,8 +279,8 @@ Para saber o gasto de uma execução, subtraia o total anterior.
 
 `exportProject(state)` gera um objeto JSON; `importProject(json)` o lê de volta.
 
-- **Formato v3 (atual):** app de origem, decisões, premissas, riscos, prioridades e andamento das histórias; ver [formato-do-projeto.md](formato-do-projeto.md). **v2** tinha só documentos e BDD como objetos tipados. **v1** (0.1.x) guardava a string JSON do modelo; o import converte v1 e v2 e dá erro claro se o conteúdo não bater.
-- **Seguro por construção:** os campos são copiados um a um (nunca `...state`) e o schema é `strict`. Nada fora do formato, como uma chave de API, entra no arquivo, e campos desconhecidos na importação são rejeitados.
+- **Formato v3:** app de origem, decisões, premissas, riscos, prioridades e andamento das histórias. **v4** é o v3 com o que o app acrescentou, e só sai quando há algo assim; ver [formato-do-projeto.md](formato-do-projeto.md). **v2** tinha só documentos e BDD como objetos tipados. **v1** (0.1.x) guardava a string JSON do modelo; o import converte o v1 e dá erro claro se o conteúdo não bater.
+- **Seguro por construção:** os campos são copiados um a um (nunca `...state`) e o schema é `strict`. Nada fora do formato, como uma chave de API, entra no arquivo, e campos desconhecidos na importação são rejeitados. A exceção, no v4, é o conteúdo do app: `extras` e campos a mais em documentos e BDD.
 - **Ids:** por padrão a importação gera ids novos e guarda o antigo em `originalId`; `preserveIds: true` mantém os do arquivo.
 - `parseDocument` e `parseDocuments` leem documentos guardados como string por versões antigas, úteis para migrar dados salvos.
 - `artifactToMarkdown` converte um artefato em Markdown legível.
@@ -293,6 +297,7 @@ Para saber o gasto de uma execução, subtraia o total anterior.
 | timeout                                                | 10 minutos sem resposta ou sem texto novo no stream      | não                           |
 | `MissingModelError`                                    | sem `model` nas opções nem em `state.model`              | lança                         |
 | `EpicNotFoundError`                                    | `retryArtifact` com um `epicId` que não está no projeto  | lança                         |
+| `UnknownStepError`, `WorkflowError`                    | `kind` desconhecido ou lista de passos inválida          | lança                         |
 | `PromptNotFoundError`, `PromptLocaleNotAvailableError` | prompt ou idioma inexistente                             | lança                         |
 | `InvalidExportError`, `UnsupportedSchemaVersionError`  | importação de arquivo inválido                           | lança                         |
 
@@ -302,9 +307,11 @@ Para saber o gasto de uma execução, subtraia o total anterior.
 
 **Novo provedor.** Implemente `Provider` (`chat` e `chatWithTool` bastam; `chatWithStructuredOutput` é opcional). Chame `onUsage` quando souber os tokens. Se for compatível com Chat Completions, normalmente basta uma entrada em `CONFIG` e `PROVIDER_URLS` em `providers.ts`.
 
-**Novo perfil de geração.** Escreva um `Generator` (`({ artifact, context, language, model, provider, ... }) => Promise<unknown>`) em `usecases/generation/generators/` e escolha-o em `RunPipeline.generate`. O retorno ainda precisa passar por `validate`.
+**Passos, prompts, validação, modelo, textos e gerador do app.** Não exigem mudar o pacote: [como-expandir.md](como-expandir.md).
 
-**Novo artefato.** Adicione o schema em `schemas.ts`, o prompt em `prompts/`, e o passo em `steps.ts`; o pipeline e o status já tratam o resto. Um documento novo também entra em `types.ts` (`DOCUMENT_KIND_VALUES` e `Documents`) e em `export/schema.ts`. Sem isso, o arquivo é exportado, mas não importa de volta.
+**Novo perfil do pacote.** Escreva um `Generator` em `usecases/generation/generators/`, de preferência com `generateFrom`, e registre o nome em `Profile` e em `generatorFor`.
+
+**Novo artefato do pacote.** Adicione o schema e a saída em `schemas.ts` (`OUTPUTS`), o prompt em `prompts/` e o passo em `DEFAULT_STEPS`. Um documento novo também entra em `types.ts` (`DOCUMENT_KIND_VALUES` e `Documents`) e em `export/schema.ts`. Sem isso, o arquivo é exportado, mas não importa de volta.
 
 **Novo modelo local.** Nada a fazer. Ajuste amostragem (`sampling`, `chatSampling`) se o modelo entrar em loop; os valores atuais foram medidos com o `granite4:350m`.
 
@@ -319,6 +326,8 @@ Para saber o gasto de uma execução, subtraia o total anterior.
 | `providers.test.ts`                                      | estratégias, adaptação ao servidor, streaming, recusa e corte                                            |
 | `usage.test.ts`                                          | contagem de tokens e preservação no export                                                               |
 | `flow.test.ts`                                           | fluxos completos do D.E.C.K e do Sofia, com export/import v1 e v2                                        |
+| `workflow.test.ts`, `expansion.test.ts`                  | passos do app, `check`, `filters`, gerador próprio, textos e idioma                                      |
+| `export-v4.test.ts`, `guide.test.ts`                     | formato v4; exemplos de [como-expandir.md](como-expandir.md)                                             |
 | `export.test.ts`                                         | exportação, importação, migração v1 → v2                                                                 |
 | `repair.test.ts`                                         | reparo de listas, leitura da resposta, modo estrito                                                      |
 | `prompts.test.ts`, `markdown.test.ts`, `package.test.ts` | prompts, Markdown, pacote publicado                                                                      |

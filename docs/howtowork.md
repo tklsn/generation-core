@@ -1,6 +1,6 @@
 # Como cada fluxo e cada classe funcionam
 
-Este guia acompanha o código em execução: por onde uma chamada entra, por quais classes passa e o que acontece quando algo dá errado. As decisões de projeto, os perfis e as formas de estender estão em [como-funciona.md](como-funciona.md); o uso, no [README](../README.md).
+Este guia acompanha o código em execução: por onde uma chamada entra, por quais classes passa e o que acontece quando algo dá errado. As decisões de projeto, os perfis e as formas de estender estão em [como-funciona.md](como-funciona.md); o uso, no [README](../README.md); como adicionar passos, em [como-expandir.md](como-expandir.md).
 
 ## 1. Visão geral
 
@@ -11,6 +11,7 @@ O app chama uma função pública. Ela cria a classe que faz o trabalho, e a cla
 | `runPipeline`                    | `RunPipeline`              | O mesmo estado, preenchido             |
 | `retryArtifact`                  | `RetryArtifact`            | O mesmo estado, com o artefato refeito |
 | `generateArtifact`               | `GenerateArtifact`         | Um objeto validado e os tokens gastos  |
+| `defaultWorkflow.add` e outros   | `Workflow`                 | Outra lista de passos                  |
 | `createProvider`                 | `OpenAICompatibleProvider` | O provedor que fala com o modelo       |
 | `exportProject`, `importProject` | Funções, sem classe        | O arquivo do projeto, ou o estado lido |
 
@@ -36,15 +37,16 @@ flowchart TD
 
 `runPipeline(state, options)`
 
-1. `RunPipeline.execute` confere o modelo e `concurrency`. Valor inválido lança erro aqui, antes de qualquer chamada.
-2. `listSteps` transforma o estado na lista de passos. O que está em `SUCCESS` é pulado, por isso a mesma função serve para começar e para retomar.
-3. Os cinco documentos e a lista de épicos rodam um por vez, porque cada um usa os anteriores. Se um falhar, a execução para.
-4. Os passos dos épicos rodam até `concurrency` por vez: primeiro todos os cenários BDD, depois todas as histórias.
-5. O estado volta para quem chamou. Passo que falhou fica em `FAILURE`, com o motivo em `state.errors`.
+1. `RunPipeline.execute` confere o modelo de cada passo, `concurrency` e os prompts. Valor inválido ou prompt ausente lança erro aqui, antes de qualquer chamada.
+2. `listSteps` liga os passos do `workflow` ao estado. O que está em `SUCCESS` é pulado, por isso a mesma função serve para começar e para retomar.
+3. Os passos de projeto anteriores aos passos por épico (no padrão, os cinco documentos e a lista de épicos) rodam um por vez. Se um falhar, a execução para.
+4. Os passos dos épicos rodam até `concurrency` por vez, na ordem do `workflow`: no padrão, todos os cenários BDD e depois todas as histórias.
+5. Os passos de projeto colocados depois dos de épico rodam por último, se todos os de épico terminaram.
+6. O estado volta para quem chamou. Passo que falhou fica em `FAILURE`, com o motivo em `state.errors`.
 
 Com `N` épicos e nenhuma correção, o perfil `default` faz `6 + 2N` chamadas ao modelo.
 
-**Vários épicos ao mesmo tempo.** Cada vaga pega o próximo passo livre. As histórias de um épico esperam o BDD desse épico terminar, e a vaga fica ocupada enquanto espera. Se um BDD falhar, as histórias do épico não são geradas agora: a execução seguinte refaz os dois. A exceção é `contextMode: "previous"`, em que as histórias não usam o BDD.
+**Vários épicos ao mesmo tempo.** Cada vaga pega o próximo passo livre. Um passo espera os do mesmo épico que cita em `uses` (no padrão, as histórias esperam o BDD), e a vaga fica ocupada enquanto espera. Se um que entraria no contexto falhar, o passo fica para a execução seguinte. No padrão com `contextMode: "previous"`, as histórias não usam o BDD.
 
 ### 2.2 Executar um passo
 
@@ -69,9 +71,9 @@ flowchart TD
 
 `generateFrom` (`generators/structured.ts`)
 
-1. `getPrompt` monta o texto: procura a chave no catálogo do app e, se não achar, usa o do pacote (v2).
+1. `buildPrompt` monta o texto: procura a chave no catálogo do app, depois no `prompt` do passo e por último nos prompts do pacote (v2).
 2. O perfil cria o rascunho: `default` pede o artefato inteiro em uma chamada; `compact` pede um campo por vez (`DraftByField`).
-3. `Repair` valida o rascunho e pede de novo só os trechos ruins.
+3. `Repair` valida o rascunho (schema, lixo, `filters` e `check`) e pede de novo só os trechos ruins.
 4. O objeto validado volta para o passo, que o grava no estado.
 
 Um rascunho com campos errados não é descartado: ele segue para o `Repair`. Já uma resposta que não é JSON, vazia ou cortada encerra a tentativa. No `compact`, a resposta cortada é antes pedida de novo, mais curta.
@@ -80,17 +82,17 @@ Um rascunho com campos errados não é descartado: ele segue para o `Repair`. J�
 
 `retryArtifact(state, options, kind, epicId?)`
 
-1. `RetryArtifact.execute` apaga o artefato e o que depende dele. Um documento leva junto os documentos seguintes e todos os épicos.
+1. `RetryArtifact.execute` apaga o artefato. Um passo de projeto leva junto os passos de projeto seguintes; se `epics` estiver entre eles, todos os épicos. Um passo por épico apaga só a si mesmo.
 2. `onChange` é chamado, já com o conteúdo apagado.
 3. O fluxo 2.1 roda e preenche o que falta, inclusive outros passos que estavam pendentes ou com falha.
 
-Refazer o BDD não refaz as histórias do mesmo épico. Se elas precisarem dos cenários novos, peça também `userStories`. Um `epicId` que não existe lança `EpicNotFoundError`, sem mexer no estado.
+Refazer o BDD não refaz as histórias do mesmo épico. Se elas precisarem dos cenários novos, peça também `userStories`. Um `epicId` que não existe lança `EpicNotFoundError`, e um `kind` fora do `workflow`, `UnknownStepError`, sem mexer no estado. O mesmo vale para os [passos do app](como-expandir.md#refazer-um-passo).
 
 ### 2.5 Gerar um artefato avulso
 
 `generateArtifact(request)`
 
-Usa os fluxos 2.2 e 2.3 com um prompt e um schema do app, sempre no perfil `default`. Há três diferenças em relação ao pipeline:
+Usa os fluxos 2.2 e 2.3 com um prompt e um schema do app, no perfil pedido (padrão: `default`). Há três diferenças em relação ao pipeline:
 
 - não lê nem grava estado;
 - se todas as tentativas falharem, **lança** o último erro;
@@ -123,8 +125,8 @@ Em 429, a espera é a que o servidor pedir, até 60 s; sem esse aviso, 2 s. Em s
 
 ### 2.8 Exportar e importar
 
-- **`exportProject`** copia os campos do estado um a um para o formato v3. Uma chave de API guardada no estado por engano não vai para o arquivo.
-- **`importProject`** lê a versão do arquivo, converte v1 e v2 para v3 e valida tudo. Campo desconhecido é erro. Depois troca os ids, guardando o antigo em `originalId`, e monta um estado novo. Com `preserveIds: true`, os ids ficam.
+- **`exportProject`** copia os campos do estado um a um. Sai v3, ou v4 se houver `extras` ou campos a mais em documentos e BDD. Uma chave de API guardada no estado por engano não vai para o arquivo, mas o conteúdo dos `extras` vai inteiro.
+- **`importProject`** lê a versão do arquivo (v1 a v4), converte o v1 e valida tudo. Campo desconhecido é erro, exceto dentro do que é do app no v4. Depois troca os ids, guardando o antigo em `originalId`, e monta um estado novo. Com `preserveIds: true`, os ids ficam. Com `workflow`, confere o conteúdo com o schema de cada passo.
 
 O estado importado pode ir direto para `runPipeline`, que completa o que faltar.
 
@@ -140,18 +142,18 @@ O estado importado pode ir direto para `runPipeline`, que completa o que faltar.
 
 `src/usecases/generation/Pipeline.ts`, interna. Guarda só as opções; o estado do projeto é a entrada de `execute` e é alterado no lugar.
 
-| Método         | O que faz                                             |
-| -------------- | ----------------------------------------------------- |
-| `execute`      | Escolhe os passos na ordem e decide quando parar      |
-| `runEpicSteps` | Distribui os passos de épico entre as vagas           |
-| `runStep`      | Roda um passo: status, tentativas, erros e `onChange` |
-| `generate`     | Escolhe o perfil, monta o contexto e soma os tokens   |
+| Método         | O que faz                                                                      |
+| -------------- | ------------------------------------------------------------------------------ |
+| `execute`      | Escolhe os passos na ordem e decide quando parar                               |
+| `runEpicSteps` | Distribui os passos de épico entre as vagas                                    |
+| `runStep`      | Roda um passo: status, tentativas, erros e `onChange`                          |
+| `generate`     | Escolhe gerador, modelo e provedor do passo, monta o contexto e soma os tokens |
 
 Se `onChange` lançar durante os épicos, nenhuma vaga começa outro passo, e o erro só sai quando as que estavam rodando terminarem.
 
 ### `RetryArtifact`
 
-`src/usecases/generation/Pipeline.ts`, interna. Recebe `{ state, kind, epicId }` em `execute`, apaga o artefato pedido e o que depende dele e entrega o estado a `RunPipeline`.
+`src/usecases/generation/Pipeline.ts`, interna. Recebe `{ state, kind, epicId }` em `execute`, apaga o artefato pedido e o que depende dele (`resetStep`, em `state.ts`) e entrega o estado a `RunPipeline`.
 
 ### `GenerateArtifact`
 
@@ -161,6 +163,26 @@ Se `onChange` lançar durante os épicos, nenhuma vaga começa outro passo, e o 
 | ---------- | -------------------------------------------------------------------------------------- |
 | `execute`  | Confere modelo e prompt, tenta gerar, soma os tokens e devolve o valor ou lança o erro |
 | `generate` | Traduz o pedido do app para o gerador                                                  |
+
+### `Workflow`
+
+`src/usecases/generation/workflow.ts`, pública. A lista imutável de passos. `defaultWorkflow` tem os do pacote, definidos em `DEFAULT_STEPS` (`domain/generation/steps.ts`).
+
+| Método   | O que faz                                                       |
+| -------- | --------------------------------------------------------------- |
+| `add`    | Devolve outro `Workflow` com o passo novo na posição            |
+| `change` | Devolve outro com o passo alterado, sem mudar `kind` ou `scope` |
+| `remove` | Devolve outro sem o passo, que também sai do `uses` dos outros  |
+
+O construtor valida a lista inteira e lança `WorkflowError`. Uso em [como-expandir.md](como-expandir.md).
+
+### `generatorFor`
+
+`src/usecases/generation/generators/profile.ts`, função interna. Traduz o `profile` no gerador: `default` é `generateStructured`, `compact` é `generateByField`, e uma função do app é usada como veio. Vale o `profile` do passo e, sem ele, o do pipeline.
+
+### `extras`
+
+Não é classe. `state.extras` e `epic.extras` guardam, pelo `kind`, o `status` e o `content` dos passos do app. Os passos do pacote continuam em `documents` e nos campos de cada épico. `listSteps` esconde a diferença: cada passo lê e grava no seu lugar.
 
 ### `DraftByField`
 
@@ -177,7 +199,7 @@ Campo que vier ilegível fica ausente, e o `Repair` o pede de novo.
 
 ### `Repair`
 
-`src/usecases/generation/validate.ts`, interna. Guarda o schema, o valor que está sendo corrigido e a função que pede um trecho ao modelo.
+`src/usecases/generation/validate.ts`, interna. Guarda o schema e o `check` do passo, os `filters`, o valor que está sendo corrigido e a função que pede um trecho ao modelo.
 
 | Método            | O que faz                                                                |
 | ----------------- | ------------------------------------------------------------------------ |
@@ -186,7 +208,7 @@ Campo que vier ilegível fica ausente, e o `Repair` o pede de novo.
 | `dropBrokenItems` | Depois da terceira rodada, tira da lista os itens que não se consertaram |
 | `failure`         | Monta o erro com os campos ruins e o valor atual                         |
 
-O trecho é o menor que dá para refazer: um item de lista (`features[2]`) ou um campo de topo (`overview`). A validação usa o schema e o `findJunk`, que acha texto copiado do prompt, palavras em loop e itens repetidos. O único item de uma lista nunca é tirado: nesse caso o passo falha e é tentado de novo.
+O trecho é o menor que dá para refazer: um item de lista (`features[2]`) ou um campo de topo (`overview`). A validação usa o schema, o `findJunk` (texto copiado do prompt, palavras em loop, itens repetidos) com os `filters` do app e, no artefato inteiro, o `check`. O único item de uma lista nunca é tirado: nesse caso o passo falha e é tentado de novo.
 
 ### `OpenAICompatibleProvider`
 
@@ -210,28 +232,30 @@ A instância lembra, por modelo, a estratégia que funcionou e as partes recusad
 
 ### Classes de erro
 
-| Classe                          | Significa                                      | Onde aparece                                 |
-| ------------------------------- | ---------------------------------------------- | -------------------------------------------- |
-| `IncompleteResponseError`       | JSON inválido, ou campo ausente, vazio ou lixo | Geração; é repetida com o motivo             |
-| `EmptyResponseError`            | O modelo não respondeu nada                    | Geração; é repetida                          |
-| `ResponseTruncatedError`        | A resposta passou do limite de tokens          | Geração; é repetida                          |
-| `ModelRefusalError`             | O modelo se recusou a responder                | Geração; é repetida                          |
-| `MissingModelError`             | Faltou informar o modelo                       | Lançada antes de gerar                       |
-| `EpicNotFoundError`             | O épico pedido não está no projeto             | Lançada por `retryArtifact`                  |
-| `PromptNotFoundError`           | A chave do prompt não existe                   | Lançada por `getPrompt` e `generateArtifact` |
-| `PromptLocaleNotAvailableError` | O prompt não existe naquele idioma             | Lançada por `getPrompt`                      |
-| `InvalidExportError`            | O arquivo não segue o formato                  | Lançada ao importar                          |
-| `UnsupportedSchemaVersionError` | O arquivo é de uma versão desconhecida         | Lançada ao importar                          |
+| Classe                          | Significa                                      | Onde aparece                             |
+| ------------------------------- | ---------------------------------------------- | ---------------------------------------- |
+| `IncompleteResponseError`       | JSON inválido, ou campo ausente, vazio ou lixo | Geração; é repetida com o motivo         |
+| `EmptyResponseError`            | O modelo não respondeu nada                    | Geração; é repetida                      |
+| `ResponseTruncatedError`        | A resposta passou do limite de tokens          | Geração; é repetida                      |
+| `ModelRefusalError`             | O modelo se recusou a responder                | Geração; é repetida                      |
+| `MissingModelError`             | Faltou informar o modelo                       | Lançada antes de gerar                   |
+| `EpicNotFoundError`             | O épico pedido não está no projeto             | Lançada por `retryArtifact`              |
+| `UnknownStepError`              | O `kind` não está no `workflow`                | Lançada por `retryArtifact`              |
+| `WorkflowError`                 | Lista de passos inválida                       | Lançada por `add`, `change` e `remove`   |
+| `PromptNotFoundError`           | A chave do prompt não existe                   | Lançada antes de gerar e por `getPrompt` |
+| `PromptLocaleNotAvailableError` | O prompt não existe naquele idioma             | Lançada antes de gerar e por `getPrompt` |
+| `InvalidExportError`            | O arquivo não segue o formato                  | Lançada ao importar                      |
+| `UnsupportedSchemaVersionError` | O arquivo é de uma versão desconhecida         | Lançada ao importar                      |
 
 `IncompleteResponseError` traz `issues` (os campos ruins) e `value` (o que veio). É com eles que o `Repair` corrige só uma parte.
 
 ## 4. Onde começar a procurar
 
-| Sintoma                                  | Comece por                                                            |
-| ---------------------------------------- | --------------------------------------------------------------------- |
-| Um passo ficou em `FAILURE`              | `state.errors` e o `onError`, que mostra cada tentativa               |
-| O modelo devolve conteúdo ruim           | `src/junk.ts`, `src/domain/generation/schemas.ts` e o prompt          |
-| O servidor recusa o pedido               | `STRATEGIES` no provedor e `REMOVABLE` em `openai/errors.ts`          |
-| Um artefato não recebeu certa informação | `src/domain/generation/steps.ts`, que define o contexto de cada passo |
-| A geração está lenta                     | `concurrency`; depois, no `onError`, as tentativas repetidas          |
-| Um arquivo não importa                   | A mensagem do erro, que cita o campo, e `src/export/schema.ts`        |
+| Sintoma                                  | Comece por                                                     |
+| ---------------------------------------- | -------------------------------------------------------------- |
+| Um passo ficou em `FAILURE`              | `state.errors` e o `onError`, que mostra cada tentativa        |
+| O modelo devolve conteúdo ruim           | `src/junk.ts`, `src/domain/generation/schemas.ts` e o prompt   |
+| O servidor recusa o pedido               | `STRATEGIES` no provedor e `REMOVABLE` em `openai/errors.ts`   |
+| Um artefato não recebeu certa informação | `uses` e `usesPrevious` do passo (`workflow.steps`)            |
+| A geração está lenta                     | `concurrency`; depois, no `onError`, as tentativas repetidas   |
+| Um arquivo não importa                   | A mensagem do erro, que cita o campo, e `src/export/schema.ts` |

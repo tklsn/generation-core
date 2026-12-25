@@ -8,16 +8,18 @@ contexto ampliado → requisitos → plano → escopo → arquitetura → épico
 
 O pacote **não** acessa banco, IndexedDB, Electron nem DOM. Ele recebe um provedor de IA, devolve o estado do projeto e avisa cada mudança; quem consome decide onde salvar.
 
+O app pode adicionar, trocar e remover passos, com schema, prompt, modelo e validação próprios: [docs/como-expandir.md](docs/como-expandir.md).
+
 ## Como funciona
 
 Explicação completa da arquitetura, dos perfis e dos provedores: [docs/como-funciona.md](docs/como-funciona.md).
 
 - **Estado** (`PipelineState`): um objeto simples com os documentos, os épicos (com histórias e BDD), o status de cada artefato e o último erro. O pacote o altera no lugar e chama `onChange(state)` a cada mudança. É onde você persiste.
 - **`runPipeline(state, opts)`** roda ou continua: pula o que está em `SUCCESS` e tenta de novo o que falhou. Cada artefato tem 1 + 2 tentativas; pedido recusado (4xx, menos 408 e 429) e timeout não são repetidos. Se um documento falhar, o pipeline para (`status = FAILURE`, motivo em `state.errors`). Falha de artefato **não lança**; só erro de uso (ex.: sem modelo) ou erro lançado pelo seu `onChange`.
-- **`retryArtifact(state, opts, kind, epicId?)`** refaz um artefato reaproveitando o que veio antes. Refazer um documento apaga os seguintes e os épicos; `userStories` e `bdd` refazem só aquele artefato (num épico ou em todos). Passe outro `provider` para trocar de provedor.
+- **`retryArtifact(state, opts, kind, epicId?)`** refaz um artefato reaproveitando o que veio antes. Refazer um passo de projeto, como um documento, apaga os seguintes e os épicos; um passo por épico, como `userStories` ou `bdd`, refaz só aquele artefato (num épico ou em todos). Passe outro `provider` para trocar de provedor.
 - **Saída estruturada**: cada provedor começa no seu modo (`response_format` json_schema ou function calling sem chamadas em paralelo). Se o servidor recusar o pedido, cai para tool com `tool_choice: "required"`, depois `"auto"` e, por último, para o schema escrito na mensagem. O formato que funcionou fica guardado por modelo, enquanto o provedor existir. Recusa e corte por tokens viram `ModelRefusalError` e `ResponseTruncatedError`. Vale para APIs compatíveis com Chat Completions.
 - **Máquina de estados** (`src/domain/generation/machine.ts`): `START`, `SUCCEED`, `FAIL` e `RESET` são as únicas mudanças de status. Ordem: documentos, épicos, todo o BDD, todas as histórias. Com `concurrency` maior que 1, as histórias de um épico esperam só o BDD dele.
-- **Onde fica cada coisa:** `src/usecases/generation/Pipeline.ts` cuida só de ordem, retentativas e estado. Quem gera o conteúdo é um _gerador_ por perfil, em `generators/` (`structured.ts` para `default`, `compact.ts` para `compact`). O provedor OpenAI e compatíveis está em `src/adapters/generation/` (a classe) e `openai/` (texto, mensagens e classificação de erros). Provedor novo = implementar `Provider`; perfil novo = um `Generator`.
+- **Onde fica cada coisa:** `src/usecases/generation/Pipeline.ts` cuida só de ordem, retentativas e estado. Quem gera o conteúdo é um _gerador_ por perfil, em `generators/` (`structured.ts` para `default`, `compact.ts` para `compact`). O provedor OpenAI e compatíveis está em `src/adapters/generation/` (a classe) e `openai/` (texto, mensagens e classificação de erros). Provedor novo = implementar `Provider`; perfil novo = um `Generator`, [no app](docs/como-expandir.md#gerador-próprio) ou em `generators/`.
 
 ```ts
 import {
@@ -50,7 +52,7 @@ await runPipeline(state, {
 // algo falhou? corrija o provedor/modelo e refaça só o que falhou
 await retryArtifact(state, { provider: otherProvider, model: "outro" }, "projectPlan");
 
-const file = exportProject(state); // JSON versionado (schemaVersion 3; importa v1, v2 e v3)
+const file = exportProject(state); // JSON versionado (schemaVersion 3, ou 4 com dados do app; importa v1 a v4)
 const copy = importProject(file); // ids novos; { preserveIds: true } mantém os ids
 ```
 
@@ -214,7 +216,7 @@ Prompt que não está no catálogo nem no pacote lança `PromptNotFoundError` an
 
 ### Idioma
 
-`language` é o idioma de **saída** (`"pt-BR"`, `"en"`, `"en-US"`…), enviado como instrução em cada passo. Os **prompts** do pacote estão só em pt-BR (D6); `getPrompt(key, params, "en-US")` lança `PromptLocaleNotAvailableError` até existir a tradução. Prompts versionados em `src/prompts/`; texto novo = nova versão.
+`language` é o idioma de **saída** (`"pt-BR"`, `"en"`, `"en-US"`…), enviado como instrução em cada passo. Os **prompts** do pacote estão só em pt-BR (D6); `getPrompt(key, params, "en-US")` lança `PromptLocaleNotAvailableError` até existir a tradução. Para usar prompts e textos em outro idioma, veja [Textos e idioma](docs/como-expandir.md#textos-e-idioma). Prompts versionados em `src/prompts/`; texto novo = nova versão.
 
 ### Provedores
 
@@ -222,7 +224,7 @@ Prompt que não está no catálogo nem no pacote lança `PromptNotFoundError` an
 
 ### Formato de exportação
 
-`exportProject` / `importProject` / `ExportV3Schema` (zod, `strict`; `ExportV1Schema` e `ExportV2Schema` só para ler arquivos antigos). Versão desconhecida → `UnsupportedSchemaVersionError`; arquivo inválido ou com campo extra → `InvalidExportError` com o caminho do campo. Documentos e BDD vão como objetos tipados. Arquivos v1 (strings JSON) são convertidos ao importar; se um documento não bater com o formato, `InvalidExportError` aponta o campo. O que vai no arquivo e o que cada app guarda: [docs/formato-do-projeto.md](docs/formato-do-projeto.md).
+`exportProject` / `importProject` / `ExportV3Schema` e `ExportV4Schema` (zod, `strict`; `ExportV1Schema` e `ExportV2Schema` só para ler arquivos antigos). Versão desconhecida → `UnsupportedSchemaVersionError`; arquivo inválido ou com campo extra → `InvalidExportError` com o caminho do campo. Documentos e BDD vão como objetos tipados. Arquivos v1 (strings JSON) são convertidos ao importar; se um documento não bater com o formato, `InvalidExportError` aponta o campo. O que vai no arquivo e o que cada app guarda: [docs/formato-do-projeto.md](docs/formato-do-projeto.md).
 
 ## Instalação
 
