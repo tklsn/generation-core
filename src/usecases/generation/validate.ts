@@ -1,6 +1,6 @@
 import * as z from "zod";
 import { IncompleteResponseError, type OutputIssue } from "../../domain/errors.js";
-import { dropCopies, findJunk } from "../../json.js";
+import { dropCopies, findJunk } from "../../junk.js";
 import { invalidResponse, issuesOf } from "../../ports/generation/structured.js";
 
 const MAX_REPAIR_ROUNDS = 3;
@@ -61,12 +61,57 @@ function brokenUnits(issues: OutputIssue[]): BrokenUnit[] {
   return [...units.values()].sort((a, b) => (b.path.at(-1)! > a.path.at(-1)! ? 1 : -1));
 }
 
-function dropBrokenItems(schema: z.ZodType, value: unknown, units: BrokenUnit[]) {
-  for (const { path } of units) {
-    const parent = read(value, path.slice(0, -1));
-    const isListItem = typeof path.at(-1) === "number" && Array.isArray(parent);
-    if (!isListItem || parent.length <= 1) continue;
-    if (!validate(schemaAt(schema, path)!, read(value, path)).ok) parent.splice(path.at(-1) as number, 1);
+class Repair<T> {
+  constructor(
+    private readonly schema: z.ZodType<T>,
+    private value: unknown,
+    private readonly redo: Redo,
+  ) {}
+
+  async run(): Promise<T> {
+    for (let round = 1; ; round++) {
+      this.value = dropCopies(this.value);
+      const result = validate(this.schema, this.value);
+      if (result.ok) return result.value;
+      const { issues } = result;
+      if (round > MAX_REPAIR_ROUNDS) throw this.failure(issues);
+
+      const units = brokenUnits(issues);
+      // Problema na raiz: não há trecho menor para refazer.
+      if (units.some((unit) => unit.path.length === 0)) throw this.failure(issues);
+
+      for (const unit of units) {
+        const unitSchema = schemaAt(this.schema, unit.path);
+        if (!unitSchema) throw this.failure(issues);
+        await this.redoUnit(unit, unitSchema);
+      }
+      if (round === MAX_REPAIR_ROUNDS) this.dropBrokenItems(units);
+    }
+  }
+
+  private async redoUnit({ path, issues }: BrokenUnit, schema: z.ZodType) {
+    try {
+      const answer = await this.redo(schema, path, read(this.value, path), issues);
+      const redone = validate(schema, dropCopies(answer));
+      if (redone.ok) write(this.value, path, redone.value);
+    } catch (error) {
+      // Resposta ruim também no reparo: o trecho fica para a próxima rodada.
+      if (!(error instanceof IncompleteResponseError)) throw error;
+    }
+  }
+
+  private dropBrokenItems(units: BrokenUnit[]) {
+    for (const { path } of units) {
+      const parent = read(this.value, path.slice(0, -1));
+      const isListItem = typeof path.at(-1) === "number" && Array.isArray(parent);
+      if (!isListItem || parent.length <= 1) continue;
+      const isBroken = !validate(schemaAt(this.schema, path)!, read(this.value, path)).ok;
+      if (isBroken) parent.splice(path.at(-1) as number, 1);
+    }
+  }
+
+  private failure(issues: OutputIssue[]) {
+    return invalidResponse(issues, this.value, JSON.stringify(this.value));
   }
 }
 
@@ -75,31 +120,5 @@ function dropBrokenItems(schema: z.ZodType, value: unknown, units: BrokenUnit[])
  * (um item de lista ou um campo de topo), mantendo o que já está certo. Item que não se conserta
  * é descartado se a lista tiver outros; senão o erro sobe e o passo inteiro é retentado.
  */
-export async function repair<T>(schema: z.ZodType<T>, value: unknown, redo: Redo): Promise<T> {
-  for (let round = 1; ; round++) {
-    value = dropCopies(value);
-    const result = validate(schema, value);
-    if (result.ok) return result.value;
-    const { issues } = result;
-    if (round > MAX_REPAIR_ROUNDS) throw error(issues, value);
-
-    const units = brokenUnits(issues);
-    // Problema na raiz: não há trecho menor para refazer.
-    if (units.some((unit) => unit.path.length === 0)) throw error(issues, value);
-
-    for (const unit of units) {
-      const sub = schemaAt(schema, unit.path);
-      if (!sub) throw error(issues, value);
-      try {
-        const redone = validate(sub, dropCopies(await redo(sub, unit.path, read(value, unit.path), unit.issues)));
-        if (redone.ok) write(value, unit.path, redone.value);
-      } catch (e) {
-        // Resposta ruim também no reparo: o trecho fica para a próxima rodada.
-        if (!(e instanceof IncompleteResponseError)) throw e;
-      }
-    }
-    if (round === MAX_REPAIR_ROUNDS) dropBrokenItems(schema, value, units);
-  }
-}
-
-const error = (issues: OutputIssue[], value: unknown) => invalidResponse(issues, value, JSON.stringify(value));
+export const repair = <T>(schema: z.ZodType<T>, value: unknown, redo: Redo): Promise<T> =>
+  new Repair(schema, value, redo).run();

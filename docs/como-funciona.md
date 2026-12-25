@@ -1,6 +1,6 @@
 # Como o `@tklsn/generation-core` funciona
 
-Este documento explica o pacote por dentro: o que ele faz, como o código está organizado, o que acontece em cada chamada e onde mexer para estender. O uso (instalação, exemplos, opções) está no [README](../README.md); as medições por modelo estão em [benchmark.md](benchmark.md).
+Este documento explica o pacote por dentro: o que ele faz, como o código está organizado, o que acontece em cada chamada e onde mexer para estender. O uso (instalação, exemplos, opções) está no [README](../README.md); as medições por modelo estão em [benchmark.md](benchmark.md); o passo a passo de cada fluxo e de cada classe, em [howtowork.md](howtowork.md).
 
 ## 1. O que o pacote faz
 
@@ -39,6 +39,7 @@ src/
 │  ├─ Provider.ts           interface que todo provedor implementa
 │  ├─ PromptCatalog.ts      prompts do app, procurados antes dos v1
 │  └─ structured.ts         saída estruturada tipada sobre qualquer provedor
+├─ usecases/UseCase.ts      classe base dos casos de uso
 ├─ usecases/generation/     o que o pacote faz
 │  ├─ Pipeline.ts           ordem, retentativas, contagem de tokens
 │  ├─ state.ts              cria o estado e desfaz artefatos para refazer
@@ -56,7 +57,8 @@ src/
 │  └─ MockProvider.ts       provedor simulado, para testes
 ├─ prompts/                 prompts versionados (v1, pt-BR)
 ├─ export/                  exportação e importação de projetos (v1, v2 e v3)
-├─ json.ts                  leitura de JSON e detector de lixo
+├─ json.ts                  leitura do JSON das respostas
+├─ junk.ts                  detector de molde copiado, loop e itens repetidos
 ├─ schema.ts                ajuste de JSON Schema para o modo estrito da OpenAI
 ├─ markdown.ts              artefatos em Markdown
 └─ index.ts                 API pública
@@ -132,7 +134,7 @@ Com `concurrency` maior que 1, os passos de épico rodam vários por vez. As his
 - Falha de **documento** ou de **épicos** para o pipeline (os passos seguintes dependem deles). Falha de **BDD** ou **histórias** de um épico não para: os outros épicos continuam.
 - Falha de artefato **não lança exceção**: o status vira `FAILURE` e o motivo vai para `state.errors`. Só erro de uso (por exemplo, sem `model`) lança.
 
-### Um passo (`execute`)
+### Um passo (`runStep`)
 
 1. `START` → status `DOING`, `onChange`.
 2. Chama o gerador do perfil escolhido.
@@ -163,7 +165,7 @@ Aceita outro `provider` em `options`, para trocar de modelo na retentativa.
 
 1. **Prompt.** `getPrompt(step.promptRef, { context, general_instructions, lang })` monta o texto (prompts versionados em `src/prompts/v1/pt-BR`). A instrução de idioma entra aqui.
 2. **Chamada tipada.** `chatStructured` converte o schema zod em JSON Schema e pede ao provedor um objeto naquele formato. Se o provedor implementa `chatWithStructuredOutput`, usa; senão cai em `chatWithTool` + zod (provedores antigos continuam funcionando).
-3. **Validação.** `validate` roda o zod (forma, campos vazios) e depois `findJunk` (`json.ts`), que detecta:
+3. **Validação.** `validate` roda o zod (forma, campos vazios) e depois `findJunk` (`junk.ts`), que detecta:
    - texto copiado do molde do prompt (`<descrição>`, ou só "benefício");
    - palavra repetida em loop ("etc etc etc etc");
    - uma lista que só repete o mesmo item. Se ela tem outros itens, as cópias (três ou mais) são descartadas sem perguntar ao modelo.
@@ -184,9 +186,9 @@ O erro leva o caminho do campo (`features[0].scenarios[0].then`), o que torna as
 
 **Solução.** Uma chamada por campo de topo do schema (`overview`, depois `features`, depois `flows`…), com o mesmo prompt do perfil `default`. Cada pedido leva um resumo do que já foi preenchido. No fim, o objeto passa pelo mesmo `repair` da seção 6.
 
-`draftByField` monta o rascunho com três funções:
+A classe `DraftByField` monta o rascunho com três métodos:
 
-| Função       | Papel                                                                                                                          |
+| Método       | Papel                                                                                                                          |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------ |
 | `ask`        | Uma chamada para um campo.                                                                                                     |
 | `fill`       | Pede o campo. Se a resposta for cortada, pede de novo, mais curta. Se vier ilegível, deixa o campo ausente e `repair` o refaz. |
@@ -298,7 +300,7 @@ Para saber o gasto de uma execução, subtraia o total anterior.
 
 **Novo provedor.** Implemente `Provider` (`chat` e `chatWithTool` bastam; `chatWithStructuredOutput` é opcional). Chame `onUsage` quando souber os tokens. Se for compatível com Chat Completions, normalmente basta uma entrada em `CONFIG` e `PROVIDER_URLS` em `providers.ts`.
 
-**Novo perfil de geração.** Escreva um `Generator` (`({ artifact, context, language, model, provider, ... }) => Promise<unknown>`) em `usecases/generation/generators/` e escolha-o em `Pipeline.generate`. O retorno ainda precisa passar por `validate`.
+**Novo perfil de geração.** Escreva um `Generator` (`({ artifact, context, language, model, provider, ... }) => Promise<unknown>`) em `usecases/generation/generators/` e escolha-o em `RunPipeline.generate`. O retorno ainda precisa passar por `validate`.
 
 **Novo artefato.** Adicione o schema em `schemas.ts`, o prompt em `prompts/`, e o passo em `steps.ts`; o pipeline e o status já tratam o resto. Um documento novo também entra em `types.ts` (`DOCUMENT_KIND_VALUES` e `Documents`) e em `export/schema.ts`. Sem isso, o arquivo é exportado, mas não importa de volta.
 
