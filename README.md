@@ -199,6 +199,12 @@ O texto parcial do streaming (`onProgress`) continua sendo string e não deve se
 - `accumulated` (padrão, como o D.E.C.K): cada passo recebe o prompt e todos os artefatos anteriores.
 - `previous` (como o `sofia-engine` hoje): cada passo recebe só o artefato anterior.
 
+### `concurrency`
+
+Quantos passos de épico (BDD e histórias) rodam ao mesmo tempo, em `runPipeline` e `retryArtifact`. O padrão é 1. Com um provedor remoto, `concurrency: 4` encurta bastante projetos com muitos épicos. Os documentos e a lista de épicos continuam em série, e as histórias de um épico sempre esperam o BDD dele.
+
+Um valor alto pode esbarrar no limite de requisições do provedor (erro 429). Servidor local costuma atender um pedido por vez: deixe em 1. Com mais de 1, `onProgress` intercala textos de épicos diferentes; use o `epicId` para separá-los.
+
 ### `extraContext`
 
 Texto somado ao fim do contexto de todos os passos, em `runPipeline` e `retryArtifact`. Serve para o que vive fora do projeto, como decisões e premissas que o usuário registrou. O texto vai como está: quem chama escreve o enquadramento (por exemplo, dizer que é material de referência). Ele não é salvo no estado nem exportado. Texto vazio não muda nada. Não se aplica ao perfil `compact`.
