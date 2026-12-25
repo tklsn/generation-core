@@ -33,7 +33,6 @@ export class UnknownStepError extends Error {
   }
 }
 
-/** Montagem inválida de um `Workflow`; a mensagem diz o passo e o que fazer. */
 export class WorkflowError extends Error {
   constructor(message: string) {
     super(message);

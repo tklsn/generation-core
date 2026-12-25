@@ -41,7 +41,6 @@ export const askModel = <T>(
   options: Pick<StructuredOptions, "name" | "description" | "onChunk">,
 ): Promise<T> => chatStructured(provider, messages, model, schema, { ...options, onUsage, signal });
 
-/** O artefato inteiro em uma chamada. */
 function draftWhole(header: string, generation: Generation) {
   const { artifact, onProgress, feedback } = generation;
   const texts = textsWith(generation.texts);

@@ -205,5 +205,4 @@ export class Workflow {
   }
 }
 
-/** Os passos do pacote. */
 export const defaultWorkflow = new Workflow(DEFAULT_STEPS);

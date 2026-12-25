@@ -19,7 +19,6 @@ import {
  */
 export type ContextMode = "accumulated" | "previous";
 
-/** O que pedir ao modelo: o prompt, a tool e o formato da saída. */
 export interface ArtifactSpec {
   promptRef: string;
   name: string;
@@ -62,7 +61,6 @@ type DefaultStep = Omit<StepDefinition, "promptRef" | "name" | "description" | "
 
 const defaultStep = (step: DefaultStep): StepDefinition => ({ ...step, ...OUTPUTS[step.promptRef] });
 
-/** Os passos do pacote, na ordem de geração. */
 export const DEFAULT_STEPS: StepDefinition[] = [
   // Ordem dos documentos: a de deck/.../ArtifactEngineAdapter.ts e sofia-engine/.../ArtifactEngineAdapter.ts
   ...DOCUMENT_KIND_VALUES.map((kind, i) =>
@@ -99,7 +97,6 @@ export const DEFAULT_STEPS: StepDefinition[] = [
   }),
 ];
 
-/** O que entra no contexto do passo no modo dado. */
 export const inputsOf = ({ uses, usesPrevious }: StepDefinition, mode: ContextMode) =>
   mode === "accumulated" ? uses : (usesPrevious ?? uses.slice(-1));
 
@@ -199,7 +196,6 @@ function epicsSlot(state: PipelineState): Slot {
       }));
     },
     erase: () => {
-      // Os épicos somem, e os erros deles também.
       for (const key of Object.keys(state.errors)) {
         if (state.epics.some((epic) => key.endsWith(`:${epic.id}`))) delete state.errors[key];
       }
@@ -275,10 +271,7 @@ function inputValue(state: PipelineState, definitions: readonly StepDefinition[]
   return input === "prompt" ? state.prompt : projectSlot(state, input).content();
 }
 
-/**
- * Todos os passos ligados ao projeto, na ordem das definições; os por épico, um para cada épico.
- * Os de épico só aparecem depois que os épicos existem.
- */
+/** Na ordem das definições. Os passos por épico só aparecem depois que os épicos existem, um para cada. */
 export function listSteps<D extends StepDefinition>(state: PipelineState, definitions: readonly D[]): Step<D>[] {
   const bind = (definition: D, slot: Slot, epic?: Epic): Step<D> => {
     const send = (event: StepEvent) => slot.setStatus(transition(slot.status(), event));

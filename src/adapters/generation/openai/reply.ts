@@ -28,7 +28,6 @@ export function readResponse(response: OpenAI.ChatCompletion, onUsage: OnUsage):
   };
 }
 
-/** Junta os pedaços do stream. `onText` recebe o texto acumulado a cada pedaço com texto. */
 export async function readStream(
   stream: AsyncIterable<OpenAI.ChatCompletionChunk>,
   onText: (accumulated: string) => void,

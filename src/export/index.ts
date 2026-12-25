@@ -41,10 +41,7 @@ export function parseDocuments(texts: Partial<Record<DocumentKind, string | unde
   return documents as Documents;
 }
 
-/**
- * Lê o JSON (string) de um documento guardado por versões antigas (0.1.x, export v1) e devolve o objeto
- * tipado. Lança `InvalidExportError` se o texto não bate com o formato do documento.
- */
+/** Lê um documento guardado como texto JSON (0.1.x, export v1). Lança `InvalidExportError` se o formato não bate. */
 export function parseDocument<K extends DocumentKind>(
   kind: K,
   json: string,
