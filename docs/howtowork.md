@@ -44,7 +44,7 @@ flowchart TD
 
 Com `N` épicos e nenhuma correção, o perfil `default` faz `6 + 2N` chamadas ao modelo.
 
-**Vários épicos ao mesmo tempo.** Cada vaga pega o próximo passo livre. As histórias de um épico esperam o BDD desse épico terminar, e a vaga fica ocupada enquanto espera. Se um BDD falhar, as histórias dele são geradas mesmo assim, sem os cenários no contexto.
+**Vários épicos ao mesmo tempo.** Cada vaga pega o próximo passo livre. As histórias de um épico esperam o BDD desse épico terminar, e a vaga fica ocupada enquanto espera. Se um BDD falhar, as histórias do épico não são geradas agora: a execução seguinte refaz os dois. A exceção é `contextMode: "previous"`, em que as histórias não usam o BDD.
 
 ### 2.2 Executar um passo
 
@@ -69,7 +69,7 @@ flowchart TD
 
 `generateFrom` (`generators/structured.ts`)
 
-1. `getPrompt` monta o texto: procura a chave no catálogo do app e, se não achar, usa o prompt v1 do pacote.
+1. `getPrompt` monta o texto: procura a chave no catálogo do app e, se não achar, usa o do pacote (v2).
 2. O perfil cria o rascunho: `default` pede o artefato inteiro em uma chamada; `compact` pede um campo por vez (`DraftByField`).
 3. `Repair` valida o rascunho e pede de novo só os trechos ruins.
 4. O objeto validado volta para o passo, que o grava no estado.
@@ -84,7 +84,7 @@ Um rascunho com campos errados não é descartado: ele segue para o `Repair`. J�
 2. `onChange` é chamado, já com o conteúdo apagado.
 3. O fluxo 2.1 roda e preenche o que falta, inclusive outros passos que estavam pendentes ou com falha.
 
-Refazer o BDD não refaz as histórias do mesmo épico. Se elas precisarem dos cenários novos, peça também `userStories`. Um `epicId` que não existe não apaga nada nem gera erro.
+Refazer o BDD não refaz as histórias do mesmo épico. Se elas precisarem dos cenários novos, peça também `userStories`. Um `epicId` que não existe lança `EpicNotFoundError`, sem mexer no estado.
 
 ### 2.5 Gerar um artefato avulso
 
@@ -112,7 +112,16 @@ A resposta então é limpa: sai o raciocínio (`<think>`), sai o texto em volta 
 
 Em 429, a espera é a que o servidor pedir, até 60 s; sem esse aviso, 2 s. Em stream, depois que o primeiro texto chegou, `retryOnce` não repete, porque o app já recebeu parte da resposta.
 
-### 2.7 Exportar e importar
+### 2.7 Cancelar
+
+`signal`, em `runPipeline`, `retryArtifact` e `generateArtifact`
+
+1. O app cancela o `AbortSignal`. O provedor encerra a conexão com o modelo, mesmo no meio de um stream; esperas entre tentativas também acabam na hora.
+2. Nenhuma chamada nova começa: `chatStructured` confere o cancelamento antes de cada uma.
+3. No pipeline, o passo interrompido volta a `PENDING`, sem erro, e o estado é devolvido. Rodar de novo continua dali.
+4. Em `generateArtifact`, que não tem estado, o motivo do cancelamento é lançado.
+
+### 2.8 Exportar e importar
 
 - **`exportProject`** copia os campos do estado um a um para o formato v3. Uma chave de API guardada no estado por engano não vai para o arquivo.
 - **`importProject`** lê a versão do arquivo, converte v1 e v2 para v3 e valida tudo. Campo desconhecido é erro. Depois troca os ids, guardando o antigo em `originalId`, e monta um estado novo. Com `preserveIds: true`, os ids ficam.
@@ -208,6 +217,7 @@ A instância lembra, por modelo, a estratégia que funcionou e as partes recusad
 | `ResponseTruncatedError`        | A resposta passou do limite de tokens          | Geração; é repetida                          |
 | `ModelRefusalError`             | O modelo se recusou a responder                | Geração; é repetida                          |
 | `MissingModelError`             | Faltou informar o modelo                       | Lançada antes de gerar                       |
+| `EpicNotFoundError`             | O épico pedido não está no projeto             | Lançada por `retryArtifact`                  |
 | `PromptNotFoundError`           | A chave do prompt não existe                   | Lançada por `getPrompt` e `generateArtifact` |
 | `PromptLocaleNotAvailableError` | O prompt não existe naquele idioma             | Lançada por `getPrompt`                      |
 | `InvalidExportError`            | O arquivo não segue o formato                  | Lançada ao importar                          |

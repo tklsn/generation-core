@@ -27,7 +27,7 @@ export interface PromptEntry {
   prompts: { header: string; loop?: string[] };
 }
 
-/** Idioma dos próprios prompts. D6: só pt-BR existe na versão v1. */
+/** Idioma dos próprios prompts. D6: os do pacote só existem em pt-BR. */
 export type PromptLocale = "pt-BR" | "en-US";
 
 export const DOCUMENT_KIND_VALUES = [

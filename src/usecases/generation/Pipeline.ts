@@ -21,7 +21,7 @@ export interface PipelineOptions extends RetryOptions {
    * Vai como está: quem chama escreve o enquadramento. Não é salvo no estado.
    */
   extraContext?: string;
-  /** Prompts do app, procurados antes dos v1 do pacote (ex.: um catálogo guardado no servidor do app). */
+  /** Prompts do app, procurados antes dos do pacote (ex.: um catálogo guardado no servidor do app). */
   prompts?: PromptCatalog;
   /**
    * "compact" é para modelos locais pequenos: gera cada artefato campo a campo, com os mesmos prompts.

@@ -20,7 +20,7 @@ const STARTER_KEYS = [
   "sofia:starter:user-stories",
 ];
 
-describe("prompts v1 pt-BR", () => {
+describe("prompts pt-BR", () => {
   it("tem os 8 prompts do pipeline, cada um com tool definition", () => {
     expect(listPromptKeys().sort()).toEqual(STARTER_KEYS);
     for (const key of STARTER_KEYS) {
@@ -28,7 +28,7 @@ describe("prompts v1 pt-BR", () => {
     }
   });
 
-  it("é idêntico ao export de produção do synomilia (quando o anexo existe)", () => {
+  it("o v1 é idêntico ao export de produção do synomilia (quando o anexo existe)", () => {
     const file = new URL("../../relatorios/anexos/prompts-producao.json", import.meta.url);
     if (!existsSync(file)) return; // o repo é independente: o anexo vive no workspace
     const prod = JSON.parse(readFileSync(file, "utf8")) as { key: string; value: string | object }[];
@@ -38,7 +38,7 @@ describe("prompts v1 pt-BR", () => {
     }
   });
 
-  it("injeta contexto, instrução de idioma e remove o pedido de markdown", () => {
+  it("injeta contexto, a instrução de idioma e o pedido de detalhe", () => {
     const text = getPrompt("sofia:starter:requirement-document", {
       context: "CONTEXTO-XYZ",
       general_instructions: "IDIOMA-ABC",
@@ -51,12 +51,13 @@ describe("prompts v1 pt-BR", () => {
     expect(text).not.toContain("%{");
   });
 
-  it("não altera o material do usuário ao limpar o texto dos prompts", () => {
+  it("não altera o material do usuário", () => {
     const context = "Exportar relatórios em markdown e em PDF.\n\n\n\nResponda em markdown. Usar %{lang}% no modelo.";
     for (const key of listPromptKeys()) {
       const text = getPrompt(key, { context, general_instructions: "IDIOMA", lang: "pt-BR" });
       expect(text, key).toContain(context);
-      expect(text.replace(context, ""), key).not.toMatch(/em markdown/i);
+      // A saída é JSON em uma mensagem só: pedir Markdown ou prometer outras mensagens confunde o modelo.
+      expect(text.replace(context, ""), key).not.toMatch(/markdown|próximas mensagens|mensagem diferente|\\n/i);
     }
   });
 

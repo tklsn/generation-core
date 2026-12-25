@@ -7,13 +7,13 @@ export interface PromptTemplate {
 }
 
 /**
- * De onde vêm os prompts. O pacote traz o v1 (`v1Catalog`); um app pode passar o próprio catálogo,
+ * De onde vêm os prompts. O pacote traz os seus (`v2Catalog`); um app pode passar o próprio catálogo,
  * guardado fora do pacote (ex.: no servidor), para trocar prompts existentes ou registrar novos.
  * O mesmo formato do `PromptCatalog` do Sofia, mais `version`.
  */
 export interface PromptCatalog {
   /** Versão dos prompts deste catálogo, para o app registrar o que gerou cada artefato. */
   version?: string;
-  /** O prompt da chave, ou `undefined` para cair no catálogo seguinte (no fim, o v1 do pacote). */
+  /** O prompt da chave, ou `undefined` para cair no catálogo seguinte (no fim, o do pacote). */
   get: (key: string, locale?: PromptLocale) => PromptTemplate | undefined;
 }

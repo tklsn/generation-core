@@ -3,7 +3,7 @@ import { type IncompleteResponseError, MissingModelError, PromptNotFoundError } 
 import type { Usage } from "../../domain/generation/types.js";
 import type { PromptCatalog } from "../../ports/generation/PromptCatalog.js";
 import type { Provider } from "../../ports/generation/Provider.js";
-import { v1Catalog } from "../../prompts/index.js";
+import { v2Catalog } from "../../prompts/index.js";
 import { UseCase } from "../UseCase.js";
 import { addUsage, attemptUntilDone, type RetryOptions, safely } from "./attempts.js";
 import { generateStructured } from "./generators/structured.js";
@@ -12,7 +12,7 @@ import { DEFAULT_LANGUAGE } from "./state.js";
 export interface ArtifactRequest<T> extends RetryOptions {
   provider: Provider;
   model: string;
-  /** Chave do prompt, procurada em `prompts` e depois nos v1 do pacote (ex.: "meu-app:decisao:premissas"). */
+  /** Chave do prompt, procurada em `prompts` e depois nos do pacote (ex.: "meu-app:decisao:premissas"). */
   promptRef: string;
   /** Schema zod da saída. A resposta é validada e, se preciso, refeita só no campo ou item com problema. */
   schema: z.ZodType<T>;
@@ -23,7 +23,7 @@ export interface ArtifactRequest<T> extends RetryOptions {
   context: string;
   /** Idioma de saída, enviado como `%{general_instructions}%` e `%{lang}%`. Padrão: "pt-BR". */
   language?: string;
-  /** Catálogo do app, procurado antes dos v1 do pacote. É onde ficam os prompts que não são do pacote. */
+  /** Catálogo do app, procurado antes dos prompts do pacote. É onde ficam os prompts que não são do pacote. */
   prompts?: PromptCatalog;
   /** Outros parâmetros do prompt (`%{nome}%`). Não substituem `context`, `general_instructions` nem `lang`. */
   params?: Record<string, string>;
@@ -49,7 +49,7 @@ class GenerateArtifact<T> extends UseCase<ArtifactRequest<T>, ArtifactResult<T>>
   async execute(request: ArtifactRequest<T>): Promise<ArtifactResult<T>> {
     const { model, promptRef, prompts, maxRetries, retryDelayMs, onError, signal } = request;
     if (!model) throw new MissingModelError();
-    if (!prompts?.get(promptRef) && !v1Catalog.get(promptRef)) throw new PromptNotFoundError(promptRef);
+    if (!prompts?.get(promptRef) && !v2Catalog.get(promptRef)) throw new PromptNotFoundError(promptRef);
 
     let total: Usage | undefined;
     const onUsage = (usage: Usage) => {

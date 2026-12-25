@@ -153,9 +153,22 @@ O texto parcial do streaming (`onProgress`) continua sendo string e não deve se
 
 ### `concurrency`
 
-Quantos passos de épico (BDD e histórias) rodam ao mesmo tempo, em `runPipeline` e `retryArtifact`. O padrão é 1. Com um provedor remoto, `concurrency: 4` encurta bastante projetos com muitos épicos: no `gpt-6-luna`, o BDD e as histórias de 4 épicos levaram 127 s, contra 504 s em série (uma execução de cada). Os documentos e a lista de épicos continuam em série, e as histórias de um épico sempre esperam o BDD dele.
+Quantos passos de épico (BDD e histórias) rodam ao mesmo tempo, em `runPipeline` e `retryArtifact`. O padrão é 1. Com um provedor remoto, `concurrency: 4` encurta bastante projetos com muitos épicos: no `gpt-6-luna`, o BDD e as histórias de 4 épicos levaram 127 s, contra 504 s em série (uma execução de cada). Os documentos e a lista de épicos continuam em série, e as histórias de um épico sempre esperam o BDD dele. Se esse BDD falhar, as histórias que o usariam ficam para a execução seguinte.
 
 Um valor alto pode esbarrar no limite de requisições do provedor (erro 429). Servidor local costuma atender um pedido por vez: deixe em 1. Com mais de 1, `onProgress` intercala textos de épicos diferentes; use o `epicId` para separá-los.
+
+### Cancelar
+
+Passe um `AbortSignal` em `runPipeline`, `retryArtifact` ou `generateArtifact`:
+
+```ts
+const controller = new AbortController();
+const run = runPipeline(state, { provider, signal: controller.signal });
+controller.abort(); // interrompe o pedido em andamento
+await run; // devolve o estado; o passo interrompido volta a PENDING
+```
+
+O que já estava pronto fica, e chamar `runPipeline` de novo continua dali. `generateArtifact` não tem estado para devolver: ele lança o motivo do cancelamento. Um `Provider` próprio recebe o `signal` como último argumento; se o ignorar, o pedido em andamento termina, mas nenhum outro começa.
 
 ### `extraContext`
 
@@ -171,7 +184,7 @@ await retryArtifact(
 
 ### Prompts e artefatos do app
 
-O pacote traz os prompts v1 do pipeline (`v1Catalog`). Um app pode guardar prompts próprios fora do pacote, por exemplo no servidor, e passá-los como um `PromptCatalog`:
+O pacote traz os prompts do pipeline (`v2Catalog`; os originais continuam em `v1Catalog`). Um app pode guardar prompts próprios fora do pacote, por exemplo no servidor, e passá-los como um `PromptCatalog`:
 
 ```ts
 const prompts: PromptCatalog = {
@@ -180,8 +193,8 @@ const prompts: PromptCatalog = {
 };
 ```
 
-- **No pipeline:** `runPipeline(state, { provider, prompts })` e `retryArtifact` procuram cada chave primeiro em `prompts` e, se não acharem, usam o v1. Assim dá para trocar só um passo.
-- **Texto como está:** o prompt do catálogo vai como o app escreveu, só com `%{nome}%` trocado pelos parâmetros (`context`, `general_instructions`, `lang`). Os ajustes do v1, como tirar os pedidos de Markdown e acrescentar o pedido de detalhe, valem só para os prompts v1.
+- **No pipeline:** `runPipeline(state, { provider, prompts })` e `retryArtifact` procuram cada chave primeiro em `prompts` e, se não acharem, usam o do pacote. Assim dá para trocar só um passo.
+- **Texto como está:** o prompt do catálogo vai como o app escreveu, só com `%{nome}%` trocado pelos parâmetros (`context`, `general_instructions`, `lang`). O pedido de detalhe no fim do texto só entra nos prompts do pacote.
 - **Artefato avulso:** `generateArtifact` roda um prompt e um schema zod do app fora do pipeline, com o mesmo tratamento dos passos: saída estruturada, reparo só do campo ou item com problema, retentativas e a resposta ruim devolvida ao modelo. Não lê nem grava estado.
 
 ```ts
@@ -197,11 +210,11 @@ const { value, usage } = await generateArtifact({
 });
 ```
 
-Prompt que não está no catálogo nem no v1 lança `PromptNotFoundError` antes de chamar o modelo. A versão gravada no export (`generation.promptsVersion`) continua sendo a do v1.
+Prompt que não está no catálogo nem no pacote lança `PromptNotFoundError` antes de chamar o modelo. A versão gravada no export (`generation.promptsVersion`) é sempre a do pacote instalado (`PROMPTS_VERSION`), mesmo que o projeto tenha sido gerado com outra.
 
 ### Idioma
 
-`language` é o idioma de **saída** (`"pt-BR"`, `"en"`, `"en-US"`…), enviado como instrução em cada passo. Os **prompts** da v1 estão só em pt-BR (D6); `getPrompt(key, params, "en-US")` lança `PromptLocaleNotAvailableError` até existir a tradução. Prompts versionados em `src/prompts/v1/`; texto novo = nova versão.
+`language` é o idioma de **saída** (`"pt-BR"`, `"en"`, `"en-US"`…), enviado como instrução em cada passo. Os **prompts** do pacote estão só em pt-BR (D6); `getPrompt(key, params, "en-US")` lança `PromptLocaleNotAvailableError` até existir a tradução. Prompts versionados em `src/prompts/`; texto novo = nova versão.
 
 ### Provedores
 
@@ -238,4 +251,4 @@ pnpm fmt      # oxfmt
 pnpm build    # dist/ (unbuild: ESM + CJS + tipos)
 ```
 
-Origem do código: portado de `deck/` (`prompts.ts`, `usecases/Starter`, `OpenAICompatibleAdapter`, `partial_json`). Os prompts são idênticos ao export de produção do synomilia (`relatorios/anexos/prompts-producao.json`, no workspace).
+Origem do código: portado de `deck/` (`prompts.ts`, `usecases/Starter`, `OpenAICompatibleAdapter`, `partial_json`). Os prompts v1 são idênticos ao export de produção do synomilia (`relatorios/anexos/prompts-producao.json`, no workspace).
