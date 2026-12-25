@@ -6,12 +6,6 @@ import type { Generation } from "./types.js";
 
 const MAX_DRAFT_LENGTH = 1200;
 
-/** Listas que alimentam o resto do projeto: o que faltar nelas não chega ao BDD nem às histórias. */
-const KEY_LISTS: Record<string, string> = {
-  "sofia:starter:expand-prompt": "features",
-  "sofia:starter:epic-map": "epics",
-};
-
 type NamedItem = { name: string };
 
 const nameKey = ({ name }: NamedItem) => name.trim().toLowerCase();
@@ -37,7 +31,7 @@ class DraftByField {
   }
 
   async create(): Promise<unknown> {
-    const keyList = KEY_LISTS[this.generation.artifact.promptRef];
+    const { keyList } = this.generation.artifact;
     for (const field of Object.keys(this.shape)) {
       const value = await this.fill(field);
       if (value === undefined) continue;
