@@ -30,7 +30,6 @@ export interface PromptEntry {
 /** Idioma dos próprios prompts. D6: só pt-BR existe na versão v1. */
 export type PromptLocale = "pt-BR" | "en-US";
 
-/** Os cinco documentos, na ordem de geração. */
 export const DOCUMENT_KIND_VALUES = [
   "expandedPrompt",
   "requirementDocument",
@@ -40,7 +39,6 @@ export const DOCUMENT_KIND_VALUES = [
 ] as const;
 export type DocumentKind = (typeof DOCUMENT_KIND_VALUES)[number];
 
-/** O objeto tipado de cada documento (validado por zod; ver `schemas.ts`). */
 export interface Documents {
   expandedPrompt?: ExpandedPrompt;
   requirementDocument?: RequirementDocument;
@@ -49,7 +47,6 @@ export interface Documents {
   projectArchitecture?: ProjectArchitecture;
 }
 
-/** Tudo o que o pipeline gera. `userStories` e `bdd` são por épico. */
 export type ArtifactKind = DocumentKind | "epics" | "userStories" | "bdd";
 
 export const STORY_PRIORITIES = ["must", "should", "could", "wont"] as const;
@@ -65,7 +62,6 @@ export interface UserStory {
   description: string;
   acceptanceCriteria?: string;
   subtasks?: string[];
-  /** MoSCoW. */
   priority?: StoryPriority;
   /** Andamento da história no aplicativo (não é o status da geração). */
   progress?: StoryProgress;
@@ -83,7 +79,6 @@ export interface Epic {
   priorities?: EpicPriority[];
 }
 
-/** Tokens cobrados pelo provedor. */
 export interface Usage {
   inputTokens: number;
   outputTokens: number;
@@ -109,7 +104,6 @@ export interface PipelineState {
   epics: Epic[];
   /** Decisões, premissas e riscos. O pipeline não os lê; só acompanham o projeto (ver `extraContext`). */
   support?: DecisionSupport;
-  /** De onde o projeto foi importado. */
   source?: ProjectSource;
   status: Partial<Record<DocumentKind | "epics", AIStatus>>;
   /** Última mensagem de erro por artefato (`bdd:<epicId>` para os de épico). */

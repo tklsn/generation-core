@@ -3,44 +3,28 @@
 // Não edite o texto sem criar uma nova versão (v2).
 import type { PromptEntry } from "../../../domain/generation/types.js";
 
+const parameters: PromptEntry["parameters"] = {
+  context: { type: "string" },
+  general_instructions: { type: "string" },
+};
+
 export const prompts: Record<string, PromptEntry> = {
   "sofia:starter:epic-map": {
-    parameters: {
-      context: {
-        type: "string",
-      },
-      general_instructions: {
-        type: "string",
-      },
-    },
+    parameters,
     prompts: {
       header:
         "%{context}%\n\nDescrição de telas de um aplicativo utilizando o seguinte contexto fornecido abaixo nas próximas mensagens.\nAs telas, critérios de aceite e outros itens devem ser as mais detalhadas e sua quantidade devem estar alinhadas e fazer sentido de acordo com as funcionalidades e contexto informado.\n\n%{general_instructions}%",
     },
   },
   "sofia:starter:expand-prompt": {
-    parameters: {
-      context: {
-        type: "string",
-      },
-      general_instructions: {
-        type: "string",
-      },
-    },
+    parameters,
     prompts: {
       header:
         "Complemente e melhore e devolva em formato markdown a seguinte descrição utilizando o contexto do mercado e desenvolvendo melhor itens como funcionalidades, fluxos e sugestões. Pelo menos 10 funcionalidades devem ser desenvolvidas: %{context}%\n\n%{general_instructions}%",
     },
   },
   "sofia:starter:map-bdd": {
-    parameters: {
-      context: {
-        type: "string",
-      },
-      general_instructions: {
-        type: "string",
-      },
-    },
+    parameters,
     prompts: {
       header:
         "%{context}%\nImagine que você é um arquiteto de software, usando o contexto do JSON acima, preciso dos cenários de um BDD estruturado em Markdown com o máximo de detalhes que conseguir mapear utilizando o template da mensagem a seguir. \n%{general_instructions}%",
@@ -51,14 +35,7 @@ export const prompts: Record<string, PromptEntry> = {
     },
   },
   "sofia:starter:project-architecture": {
-    parameters: {
-      context: {
-        type: "string",
-      },
-      general_instructions: {
-        type: "string",
-      },
-    },
+    parameters,
     prompts: {
       header:
         "%{context}%\nVocê é um engenheiro de software encarregado de desenvolver um novo sistema. Sua tarefa é elaborar um Documento de Arquitetura de Software com base no contexto fornecido acima em markdown. Irei adicionar cada etapa em uma mensagem diferente, quero me responda em markdown seguindo os templates que vou adicionar em cada mensagem. %{general_instructions}%",
@@ -75,14 +52,7 @@ export const prompts: Record<string, PromptEntry> = {
     },
   },
   "sofia:starter:project-plan": {
-    parameters: {
-      context: {
-        type: "string",
-      },
-      general_instructions: {
-        type: "string",
-      },
-    },
+    parameters,
     prompts: {
       header:
         "%{context}%\nVocê é um engenheiro de software encarregado de desenvolver um novo sistema. Sua tarefa é elaborar um Plano de Projeto com base no contexto fornecido acima em markdown. Irei adicionar cada etapa em uma mensagem diferente, quero me responda em markdown. %{general_instructions}%",
@@ -101,14 +71,7 @@ export const prompts: Record<string, PromptEntry> = {
     },
   },
   "sofia:starter:project-scope": {
-    parameters: {
-      context: {
-        type: "string",
-      },
-      general_instructions: {
-        type: "string",
-      },
-    },
+    parameters,
     prompts: {
       header:
         "%{context}%\nVocê é um engenheiro de software encarregado de desenvolver um novo sistema. Sua tarefa é elaborar um Documento de Escopo do Projeto com base no contexto fornecido acima em markdown. Irei adicionar cada etapa em uma mensagem diferente, quero me responda em markdown. %{general_instructions}%",
@@ -124,14 +87,7 @@ export const prompts: Record<string, PromptEntry> = {
     },
   },
   "sofia:starter:requirement-document": {
-    parameters: {
-      context: {
-        type: "string",
-      },
-      general_instructions: {
-        type: "string",
-      },
-    },
+    parameters,
     prompts: {
       header:
         "%{context}% \\nVocê é um engenheiro de software encarregado de desenvolver um novo sistema. Sua tarefa é elaborar o documento de requisitos funcionais e não funcionais para este sistema. Não quero nada ilustrativo, quero o documento para um projeto real. Irei adicionar cada etapa em uma mensagem diferente, quero me responda em markdown. %{general_instructions}%",
@@ -145,14 +101,7 @@ export const prompts: Record<string, PromptEntry> = {
     },
   },
   "sofia:starter:user-stories": {
-    parameters: {
-      context: {
-        type: "string",
-      },
-      general_instructions: {
-        type: "string",
-      },
-    },
+    parameters,
     prompts: {
       header:
         "Você é um especialista em engenharia ágil e product management. Sua tarefa é escrever user stories detalhadas e bem estruturadas com base na descrição do épico fornecida. As user stories devem ser claras, orientadas ao valor para o usuário e com critérios de aceitação objetivos. Responda em markdown.\n\n%{general_instructions}%",

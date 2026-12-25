@@ -1,6 +1,6 @@
 import type { z } from "zod";
 import type { Provider } from "../../ports/generation/Provider.js";
-import { parseStructured, type StructuredOptions, toolFor } from "../../ports/generation/structured.js";
+import { structuredViaTool, type StructuredOptions } from "../../ports/generation/structured.js";
 import type { ChatMessage, FunctionDefinition } from "../../domain/generation/types.js";
 
 export interface MockCall {
@@ -12,7 +12,6 @@ export interface MockCall {
 
 type Schema = Record<string, unknown> | undefined;
 
-/** Gera um valor mínimo que satisfaz um JSON Schema simples (usado como resposta padrão do mock). */
 export function exampleFromSchema(schema: Schema, name = "campo"): unknown {
   if (!schema) return `exemplo de ${name}`;
   if (Array.isArray(schema.enum) && schema.enum.length > 0) return schema.enum[0];
@@ -62,11 +61,10 @@ export class MockProvider implements Provider {
     messages: ChatMessage[],
     model: string,
     schema: z.ZodType<T>,
-    options: StructuredOptions = {},
+    options?: StructuredOptions,
   ): Promise<T> {
-    return this.chatWithTool(messages, model, toolFor(schema, options), options.onChunk).then((raw) =>
-      parseStructured(schema, raw),
-    );
+    // O mock não informa tokens.
+    return structuredViaTool(this, messages, model, schema, { ...options, onUsage: undefined });
   }
 
   chatWithTool(

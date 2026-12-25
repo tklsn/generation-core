@@ -3,7 +3,21 @@ import type { FunctionDefinition } from "./domain/generation/types.js";
 
 type JsonRecord = Record<string, unknown>;
 
-// ── Validação do resultado de uma tool (portado de deck/.../artifact_generation.ts) ──
+/** `features[0].then` */
+export function pathText(path: (string | number)[]): string {
+  let text = "";
+  for (const key of path) {
+    if (typeof key === "number") text += `[${key}]`;
+    else text += text ? `.${key}` : key;
+  }
+  return text || "(raiz)";
+}
+
+export const describeIssues = (issues: OutputIssue[]) =>
+  issues
+    .slice(0, 3)
+    .map((i) => `campo "${pathText(i.path)}" ${i.message}`)
+    .join("; ");
 
 function normalizeText(value: string): string {
   return value.replace(/\s+/g, " ").trim();
@@ -40,7 +54,6 @@ export function extractJson(raw: string): string | null {
   }
 }
 
-/** Primeiro campo obrigatório vazio ou ausente; `null` se o valor atende ao schema. */
 function findProblem(value: unknown, schema: JsonRecord | undefined, path: string): string | null {
   const problem = `campo "${path || "(raiz)"}" vazio ou ausente`;
   switch (schema?.type) {
@@ -79,7 +92,6 @@ const PLACEHOLDER =
   /^(\s*(<[^>]*>|\[[^\]]*\]|\{[^}]*\}|\([^)]*\))\s*|(o |a )?(benefício|condição|ação|resultado esperado|papel|comportamento|json|resultado|texto|exemplo|nome( da funcionalidade| do cenário)?|descrever a funcionalidade))[.:]?\s*$/i;
 const STUTTER = /\b(\p{L}{3,})(?:[\s,;]+\1\b){3,}/iu;
 
-/** Primeiro texto que é molde copiado, palavra em loop ou item repetido; `null` se não houver. */
 export function findJunk(value: unknown, path: (string | number)[] = []): OutputIssue | null {
   if (typeof value === "string") {
     if (PLACEHOLDER.test(value)) return { path, message: `repete o molde do prompt ("${value.trim().slice(0, 40)}")` };
@@ -105,29 +117,18 @@ export function findJunk(value: unknown, path: (string | number)[] = []): Output
   return null;
 }
 
-const describeJunk = (i: OutputIssue | null) =>
-  i &&
-  `campo "${i.path.reduce<string>((a, p) => (typeof p === "number" ? `${a}[${p}]` : a ? `${a}.${p}` : p), "") || "(raiz)"}" ${i.message}`;
-
-/** Diz por que o resultado de uma tool foi rejeitado; `null` se está aceitável. */
 export function describeToolResultProblem(raw: string, toolDefinition: FunctionDefinition): string | null {
   const parsed = parseJsonObject(raw);
   if (!parsed) return "JSON inválido";
-  return findProblem(parsed, toolDefinition.parameters, "") ?? describeJunk(findJunk(parsed));
+  const junk = findJunk(parsed);
+  return findProblem(parsed, toolDefinition.parameters, "") ?? (junk && describeIssues([junk]));
 }
 
 export function isStructuredToolResultAcceptable(raw: string, toolDefinition: FunctionDefinition): boolean {
   return describeToolResultProblem(raw, toolDefinition) === null;
 }
 
-// ── JSON parcial em streaming (portado de deck/.../partial_json.ts) ──
-
-interface Comma {
-  index: number;
-  stack: string;
-}
-
-function close(text: string, stack: string, inString: boolean): unknown {
+function closeAndParse(text: string, stack: string, inString: boolean): unknown {
   let out = text;
   if (inString) {
     if (out.endsWith("\\")) out = out.slice(0, -1);
@@ -156,7 +157,7 @@ export function parsePartialJson(raw: string): JsonRecord | null {
   let stack = "";
   let inString = false;
   let escaped = false;
-  const commas: Comma[] = [];
+  const commas: { index: number; stack: string }[] = [];
 
   for (let i = 0; i < text.length; i++) {
     const ch = text[i]!;
@@ -172,12 +173,11 @@ export function parsePartialJson(raw: string): JsonRecord | null {
     else if (ch === ",") commas.push({ index: i, stack });
   }
 
-  const candidates: unknown[] = [close(text, stack, inString)];
-  for (let i = commas.length - 1; i >= 0 && candidates[candidates.length - 1] === undefined; i--) {
+  let parsed = closeAndParse(text, stack, inString);
+  for (let i = commas.length - 1; i >= 0 && parsed === undefined; i--) {
     const c = commas[i]!;
-    candidates.push(close(text.slice(0, c.index), c.stack, false));
+    parsed = closeAndParse(text.slice(0, c.index), c.stack, false);
   }
 
-  const parsed = candidates.find((c) => c !== undefined);
   return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as JsonRecord) : null;
 }

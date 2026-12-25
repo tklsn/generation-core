@@ -1,13 +1,14 @@
 import { z } from "zod";
 import { IncompleteResponseError, type OutputIssue } from "../../domain/errors.js";
 import { findJunk } from "../../json.js";
-import { describeIssues, issuesOf, pathText } from "../../ports/generation/structured.js";
+import { invalidResponse, issuesOf } from "../../ports/generation/structured.js";
+
+const MAX_REPAIR_ROUNDS = 3;
 
 type Path = (string | number)[];
 
-export type Validation<T> = { ok: true; value: T } | { ok: false; issues: OutputIssue[] };
+type Validation<T> = { ok: true; value: T } | { ok: false; issues: OutputIssue[] };
 
-/** zod (forma e campos vazios) + molde copiado/loop/itens repetidos. */
 export function validate<T>(schema: z.ZodType<T>, value: unknown): Validation<T> {
   const parsed = schema.safeParse(value);
   if (!parsed.success) return { ok: false, issues: issuesOf(parsed.error) };
@@ -16,13 +17,12 @@ export function validate<T>(schema: z.ZodType<T>, value: unknown): Validation<T>
 }
 
 /** Menor trecho que dá para refazer sozinho: o item da lista (`features[0]`) ou o campo de topo (`overview`). */
-export function unitOf(path: Path): Path {
+function unitOf(path: Path): Path {
   const at = path.findIndex((p, i) => i > 0 && typeof p === "number");
   return at >= 0 ? path.slice(0, at + 1) : path.slice(0, 1);
 }
 
-/** O schema zod no `path` (entra em objetos e listas). */
-export function schemaAt(schema: z.ZodType, path: Path): z.ZodType | undefined {
+function schemaAt(schema: z.ZodType, path: Path): z.ZodType | undefined {
   let current: z.ZodType | undefined = schema;
   for (const key of path) {
     while (current instanceof z.ZodOptional || current instanceof z.ZodNullable)
@@ -37,65 +37,68 @@ export function schemaAt(schema: z.ZodType, path: Path): z.ZodType | undefined {
 
 const read = (root: unknown, path: Path) => path.reduce<any>((v, k) => v?.[k], root);
 
-function write(root: any, path: Path, value: unknown, remove = false) {
-  const parent = read(root, path.slice(0, -1));
-  const key = path.at(-1)!;
-  if (remove && Array.isArray(parent)) parent.splice(key as number, 1);
-  else parent[key] = value;
+function write(root: unknown, path: Path, value: unknown) {
+  read(root, path.slice(0, -1))[path.at(-1)!] = value;
 }
 
-/** Refaz o trecho `path`: recebe o schema dele, o valor atual (inválido) e os problemas; devolve o novo valor. */
-export type Redo = (sub: z.ZodType, path: Path, current: unknown, issues: OutputIssue[]) => Promise<unknown>;
+type Redo = (sub: z.ZodType, path: Path, current: unknown, issues: OutputIssue[]) => Promise<unknown>;
+
+interface BrokenUnit {
+  path: Path;
+  issues: OutputIssue[];
+}
+
+/** Agrupa os problemas por trecho, do último para o primeiro: refazer ou descartar um item não desloca os que faltam. */
+function brokenUnits(issues: OutputIssue[]): BrokenUnit[] {
+  const units = new Map<string, BrokenUnit>();
+  for (const issue of issues) {
+    const path = unitOf(issue.path);
+    const key = JSON.stringify(path);
+    const unit = units.get(key) ?? { path, issues: [] };
+    unit.issues.push(issue);
+    units.set(key, unit);
+  }
+  return [...units.values()].sort((a, b) => (b.path.at(-1)! > a.path.at(-1)! ? 1 : -1));
+}
+
+function dropBrokenItems(schema: z.ZodType, value: unknown, units: BrokenUnit[]) {
+  for (const { path } of units) {
+    const parent = read(value, path.slice(0, -1));
+    const isListItem = typeof path.at(-1) === "number" && Array.isArray(parent);
+    if (!isListItem || parent.length <= 1) continue;
+    if (!validate(schemaAt(schema, path)!, read(value, path)).ok) parent.splice(path.at(-1) as number, 1);
+  }
+}
 
 /**
  * Reparo progressivo: em vez de refazer o artefato inteiro, refaz só os trechos com problema
  * (um item de lista ou um campo de topo), mantendo o que já está certo. Item que não se conserta
  * é descartado se a lista tiver outros; senão o erro sobe e o passo inteiro é retentado.
  */
-export async function repair<T>(schema: z.ZodType<T>, value: unknown, redo: Redo, rounds = 3): Promise<T> {
-  let issues: OutputIssue[] = [];
-  for (let round = 0; round <= rounds; round++) {
+export async function repair<T>(schema: z.ZodType<T>, value: unknown, redo: Redo): Promise<T> {
+  for (let round = 1; ; round++) {
     const result = validate(schema, value);
     if (result.ok) return result.value;
-    issues = result.issues;
-    if (round === rounds) break;
+    const { issues } = result;
+    if (round > MAX_REPAIR_ROUNDS) throw error(issues, value);
 
-    // Do último para o primeiro: refazer ou descartar um item não desloca os que ainda faltam.
-    const units = new Map<string, { path: Path; issues: OutputIssue[] }>();
-    for (const issue of issues) {
-      const path = unitOf(issue.path);
-      if (path.length === 0) throw error(issues, value);
-      units.set(JSON.stringify(path), { path, issues: [...(units.get(JSON.stringify(path))?.issues ?? []), issue] });
-    }
-    const ordered = [...units.values()].sort((a, b) => (b.path.at(-1)! > a.path.at(-1)! ? 1 : -1));
-    for (const { path, issues: why } of ordered) {
-      const sub = schemaAt(schema, path);
+    const units = brokenUnits(issues);
+    // Problema na raiz: não há trecho menor para refazer.
+    if (units.some((unit) => unit.path.length === 0)) throw error(issues, value);
+
+    for (const unit of units) {
+      const sub = schemaAt(schema, unit.path);
       if (!sub) throw error(issues, value);
       try {
-        const next = await redo(sub, path, read(value, path), why);
-        const ok = validate(sub, next);
-        if (ok.ok) write(value, path, ok.value);
+        const redone = validate(sub, await redo(sub, unit.path, read(value, unit.path), unit.issues));
+        if (redone.ok) write(value, unit.path, redone.value);
       } catch (e) {
+        // Resposta ruim também no reparo: o trecho fica para a próxima rodada.
         if (!(e instanceof IncompleteResponseError)) throw e;
       }
     }
-    // Último round: o que ainda não serve é descartado quando é item de lista com irmãos.
-    if (round === rounds - 1) {
-      const left = validate(schema, value);
-      if (!left.ok) {
-        for (const { path } of ordered) {
-          const parent = read(value, path.slice(0, -1));
-          const stillBad = !validate(schemaAt(schema, path)!, read(value, path)).ok;
-          if (stillBad && typeof path.at(-1) === "number" && Array.isArray(parent) && parent.length > 1)
-            write(value, path, undefined, true);
-        }
-      }
-    }
+    if (round === MAX_REPAIR_ROUNDS) dropBrokenItems(schema, value, units);
   }
-  throw error(issues, value);
 }
 
-const error = (issues: OutputIssue[], value: unknown) =>
-  Object.assign(new IncompleteResponseError(describeIssues(issues), JSON.stringify(value)), { issues, value });
-
-export { describeIssues, pathText };
+const error = (issues: OutputIssue[], value: unknown) => invalidResponse(issues, value, JSON.stringify(value));

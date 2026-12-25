@@ -1,12 +1,15 @@
 import { z } from "zod";
 import { IncompleteResponseError } from "../../../domain/errors.js";
 import type { ChatMessage } from "../../../domain/generation/types.js";
-import { chatStructured, describeIssues, pathText } from "../../../ports/generation/structured.js";
+import { describeIssues, pathText } from "../../../json.js";
+import { chatStructured } from "../../../ports/generation/structured.js";
 import { getPrompt } from "../../../prompts/index.js";
 import { repair } from "../validate.js";
-import type { Generation, Generator } from "./types.js";
+import type { Generator } from "./types.js";
 
 const langInstruction = (language: string) => `Você deve retornar os resultados no seguinte idioma: ${language}`;
+
+const MAX_CURRENT_LENGTH = 1200;
 
 const fit = (text: string, max: number) => (text.length > max ? `${text.slice(0, max).trimEnd()}…` : text);
 
@@ -30,8 +33,7 @@ export const generateStructured: Generator = async ({
   feedback,
   prompts,
   params,
-}: Generation) => {
-  // O `loop` do prompt já está dentro do header (ver prompts/index.ts).
+}) => {
   const header = getPrompt(
     step.promptRef,
     {
@@ -71,7 +73,7 @@ export const generateStructured: Generator = async ({
           role: "user",
           content:
             `${header}\n\nO trecho «${pathText(path)}» veio com problema: ${describeIssues(issues)}.\n` +
-            `Valor atual: ${fit(JSON.stringify(current) ?? "ausente", 1200)}\nRefaça somente esse trecho.`,
+            `Valor atual: ${fit(JSON.stringify(current) ?? "ausente", MAX_CURRENT_LENGTH)}\nRefaça somente esse trecho.`,
         },
       ],
       model,

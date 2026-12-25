@@ -3,7 +3,7 @@ import type { Shot } from "./shots.js";
 const STOPWORDS = new Set(["com", "das", "dos", "para", "por", "uma", "que", "meu", "meus", "minha", "minhas"]);
 
 /** Chave de repetição: os radicais das palavras, sem ordem. "Relatório de gasto" = "Gastos: relatórios". */
-export const key = (text: string) =>
+const key = (text: string) =>
   [
     ...new Set(
       text
@@ -41,7 +41,6 @@ function clean(line: string): string {
     .trim();
 }
 
-/** Os itens de `lines` que ainda não estão em `known`. */
 export const fresh = (lines: string[], known: string[]) =>
   lines.filter((line) => !known.some((k) => key(k) === key(line)));
 

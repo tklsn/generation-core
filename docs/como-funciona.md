@@ -39,6 +39,7 @@ src/
 │  └─ structured.ts         saída estruturada tipada sobre qualquer provedor
 ├─ usecases/generation/     o que o pacote faz
 │  ├─ Pipeline.ts           ordem, retentativas, estado, contagem de tokens
+│  ├─ attempts.ts           o que o pipeline e o generateArtifact usam nas retentativas
 │  ├─ validate.ts           validação e reparo progressivo
 │  └─ generators/           um gerador por perfil
 │     ├─ types.ts           contrato Generator
@@ -191,14 +192,14 @@ Medido: rendeu mais funcionalidades que frases completas (12,7 contra 9,3 em mé
 
 ### Os módulos
 
-| Arquivo        | Papel                                                                                            |
-| -------------- | ------------------------------------------------------------------------------------------------ |
-| `shots.ts`     | Os exemplos resolvidos de cada tipo de pergunta (`SHOTS`). Pares pergunta/resposta.              |
-| `text.ts`      | Leitura da resposta: `parseLines`, `key` (chave de repetição), `fresh`, `each`.                  |
-| `writer.ts`    | `writer(say, state)`: monta a pergunta (`ask`), manda com os exemplos, e expõe `items` e `text`. |
-| `documents.ts` | A "receita" de cada documento: que perguntas fazer e como montar o objeto.                       |
-| `epics.ts`     | BDD e histórias de um épico.                                                                     |
-| `index.ts`     | `generateCompact`: escolhe a receita, monta o objeto e o valida.                                 |
+| Arquivo        | Papel                                                                                          |
+| -------------- | ---------------------------------------------------------------------------------------------- |
+| `shots.ts`     | Os exemplos resolvidos de cada tipo de pergunta (`SHOTS`). Pares pergunta/resposta.            |
+| `text.ts`      | Leitura da resposta: `parseLines`, `key` (chave de repetição), `fresh`, `each`.                |
+| `writer.ts`    | `createWriter(say, state)`: monta a pergunta, manda com os exemplos, e expõe `items` e `text`. |
+| `documents.ts` | A "receita" de cada documento: que perguntas fazer e como montar o objeto.                     |
+| `epics.ts`     | BDD e histórias de um épico.                                                                   |
+| `index.ts`     | `generateCompact`: escolhe a receita, monta o objeto e o valida.                               |
 
 ### Sem máximo, só piso
 

@@ -4,14 +4,14 @@ import type { ChatCompletionCreateParamsNonStreaming } from "openai/resources/ch
 import type { ChatMessage, FunctionDefinition, Usage } from "../../domain/generation/types.js";
 import { extractJson } from "../../json.js";
 import type { Provider } from "../../ports/generation/Provider.js";
-import { parseStructured, type StructuredOptions, toolFor } from "../../ports/generation/structured.js";
+import { structuredViaTool, type StructuredOptions } from "../../ports/generation/structured.js";
 import { stripNulls, toStrictSchema } from "../../schema.js";
-import { assertComplete, isRejectedRequest, isTransient, REMOVABLE } from "./openai/errors.js";
+import { assertComplete, isRejectedRequest, isTransient, REMOVABLE, type RemovablePart } from "./openai/errors.js";
 import { ensureUserTurn, withoutSystem, withSchemaInText } from "./openai/messages.js";
 import { stripThinking, visibleText } from "./openai/thinking.js";
 
 // Cobre o load JIT do modelo (LM Studio) + geração de modelos de raciocínio.
-export const LLM_TIMEOUT_MS = 10 * 60 * 1000;
+const LLM_TIMEOUT_MS = 10 * 60 * 1000;
 const RETRY_DELAY_MS = 2000;
 
 /**
@@ -21,7 +21,7 @@ const RETRY_DELAY_MS = 2000;
  *   o schema é ajustado ao modo estrito, recusa e corte por tokens viram erro claro.
  * - "tools": function calling com tool_choice obrigatório (APIs externas).
  */
-export type StructuredMode = "json_schema" | "structured_outputs" | "tools";
+type StructuredMode = "json_schema" | "structured_outputs" | "tools";
 
 type Sampling = { temperature?: number; frequency_penalty?: number; max_tokens?: number };
 
@@ -44,6 +44,13 @@ export interface OpenAICompatibleOptions {
 
 type Params = Omit<ChatCompletionCreateParamsNonStreaming, "stream">;
 
+interface ReplyOptions {
+  /** Saída estruturada: recusa e corte por tokens viram erro. */
+  structured: boolean;
+  onChunk?: (accumulated: string) => void;
+  onUsage?: (usage: Usage) => void;
+}
+
 type Strategy = "schema" | "tool" | "toolAuto" | "text";
 
 function report(usage: OpenAI.CompletionUsage | null | undefined, onUsage?: (usage: Usage) => void) {
@@ -53,6 +60,7 @@ function report(usage: OpenAI.CompletionUsage | null | undefined, onUsage?: (usa
 export class OpenAICompatibleProvider implements Provider {
   private readonly client: OpenAI;
   private readonly retryDelayMs: number;
+  private readonly requestOptions: { timeout: number };
   /** Por modelo: a estratégia que funcionou e o que o servidor já recusou ("modelo parte"). */
   private readonly chosen = new Map<string, number>();
   private readonly removed = new Set<string>();
@@ -60,6 +68,7 @@ export class OpenAICompatibleProvider implements Provider {
 
   constructor(private readonly options: OpenAICompatibleOptions) {
     this.retryDelayMs = options.retryDelayMs ?? RETRY_DELAY_MS;
+    this.requestOptions = { timeout: options.timeoutMs ?? LLM_TIMEOUT_MS };
     this.client = new OpenAI({
       baseURL: options.baseURL,
       apiKey: options.apiKey,
@@ -89,77 +98,85 @@ export class OpenAICompatibleProvider implements Provider {
     }
   }
 
-  // Sem onChunk: chamada única. Com onChunk: stream; o timeout do SDK cobre
-  // só até os headers (load JIT + prompt), depois o stream corre livre.
-  // Devolve os argumentos da tool; se o modelo ignorou a tool, o conteúdo.
-  private async complete(
-    params: Params,
-    onChunk?: (accumulated: string) => void,
-    structured = false,
-    onUsage?: (usage: Usage) => void,
-  ): Promise<string> {
-    params = { ...this.options.sampling, ...params };
-    const options = { timeout: this.options.timeoutMs ?? LLM_TIMEOUT_MS };
-
-    if (!onChunk) {
-      const response = await this.request(() => this.client.chat.completions.create(params, options));
-      report(response.usage, onUsage);
-      const choice = response.choices[0];
-      if (structured) assertComplete(choice?.finish_reason, choice?.message?.refusal);
-      const call = choice?.message?.tool_calls?.[0];
-      return (call?.type === "function" && call.function.arguments) || choice?.message?.content || "";
-    }
-
-    let started = false;
-    return this.request(
-      async () => {
-        // Em stream, o servidor só manda os tokens se for pedido.
-        const askUsage = onUsage && !this.removed.has(`${params.model} stream_options`);
-        const stream = await this.client.chat.completions.create(
-          { ...params, stream: true, ...(askUsage ? { stream_options: { include_usage: true } } : {}) },
-          options,
-        );
-        let args = "";
-        let content = "";
-        let finish: string | null | undefined;
-        let refusal = "";
-        for await (const chunk of stream) {
-          report(chunk.usage, onUsage);
-          finish = chunk.choices[0]?.finish_reason ?? finish;
-          refusal += chunk.choices[0]?.delta?.refusal ?? "";
-          const argsPiece = chunk.choices[0]?.delta?.tool_calls?.[0]?.function?.arguments ?? "";
-          const contentPiece = chunk.choices[0]?.delta?.content ?? "";
-          if (!argsPiece && !contentPiece) continue;
-          started = true;
-          args += argsPiece;
-          content += contentPiece;
-          onChunk(visibleText(args || content));
-        }
-        if (structured) assertComplete(finish, refusal);
-        return args || content;
-      },
-      () => !started,
-    );
+  private refused(model: string, part: RemovablePart): boolean {
+    return this.removed.has(`${model} ${part}`);
   }
 
+  /** Uma resposta do modelo: os argumentos da tool ou, se ele ignorou a tool, o texto. */
+  private complete(params: Params, reply: ReplyOptions): Promise<string> {
+    const withSampling = { ...this.options.sampling, ...params };
+    return reply.onChunk
+      ? this.completeStreaming(withSampling, reply, reply.onChunk)
+      : this.completeAtOnce(withSampling, reply);
+  }
+
+  private async completeAtOnce(params: Params, { structured, onUsage }: ReplyOptions): Promise<string> {
+    const response = await this.request(() => this.client.chat.completions.create(params, this.requestOptions));
+    report(response.usage, onUsage);
+    const choice = response.choices[0];
+    if (structured) assertComplete(choice?.finish_reason, choice?.message?.refusal);
+    const call = choice?.message?.tool_calls?.[0];
+    return (call?.type === "function" && call.function.arguments) || choice?.message?.content || "";
+  }
+
+  // O timeout do SDK cobre só até os headers (load JIT + prompt); depois o stream corre livre.
+  private async completeStreaming(
+    params: Params,
+    { structured, onUsage }: ReplyOptions,
+    onChunk: (accumulated: string) => void,
+  ): Promise<string> {
+    // Depois do primeiro texto não dá para repetir: quem chama já recebeu parte da resposta.
+    let started = false;
+
+    const readStream = async () => {
+      // Em stream, o servidor só manda os tokens se for pedido.
+      const askUsage = onUsage && !this.refused(params.model, "stream_options");
+      const stream = await this.client.chat.completions.create(
+        { ...params, stream: true, ...(askUsage ? { stream_options: { include_usage: true } } : {}) },
+        this.requestOptions,
+      );
+      let args = "";
+      let content = "";
+      let refusal = "";
+      let finish: string | null | undefined;
+      for await (const chunk of stream) {
+        report(chunk.usage, onUsage);
+        const choice = chunk.choices[0];
+        finish = choice?.finish_reason ?? finish;
+        refusal += choice?.delta?.refusal ?? "";
+        const argsPiece = choice?.delta?.tool_calls?.[0]?.function?.arguments ?? "";
+        const contentPiece = choice?.delta?.content ?? "";
+        if (!argsPiece && !contentPiece) continue;
+        started = true;
+        args += argsPiece;
+        content += contentPiece;
+        onChunk(visibleText(args || content));
+      }
+      if (structured) assertComplete(finish, refusal);
+      return args || content;
+    };
+
+    return this.request(readStream, () => !started);
+  }
+
+  /** Envia; se o servidor recusar uma parte do pedido que dá para tirar, tira e envia de novo. */
   private async adapting(model: string, send: () => Promise<string>): Promise<string> {
     try {
       return await send();
     } catch (error) {
       if (!isRejectedRequest(error)) throw error;
       const { message } = error as Error;
-      const part = Object.entries(REMOVABLE).find(
-        ([name, pattern]) => !this.removed.has(`${model} ${name}`) && pattern.test(message),
-      );
+      const parts = Object.keys(REMOVABLE) as RemovablePart[];
+      const part = parts.find((name) => !this.refused(model, name) && REMOVABLE[name].test(message));
       if (!part) throw error;
-      this.removed.add(`${model} ${part[0]}`);
+      this.removed.add(`${model} ${part}`);
       return this.adapting(model, send);
     }
   }
 
   private turns(model: string, messages: ChatMessage[]): ChatMessage[] {
     const turns = ensureUserTurn(messages);
-    return this.removed.has(`${model} system`) ? withoutSystem(turns) : turns;
+    return this.refused(model, "system") ? withoutSystem(turns) : turns;
   }
 
   private params(strategy: Strategy, model: string, messages: ChatMessage[], tool: FunctionDefinition): Params {
@@ -179,7 +196,7 @@ export class OpenAICompatibleProvider implements Provider {
       tools: [{ type: "function", function: tool as OpenAI.FunctionDefinition }],
       tool_choice: strategy === "tool" ? "required" : "auto",
       // Sem chamadas em paralelo: o modelo dividia o objeto em duas chamadas e os argumentos chegavam concatenados.
-      ...(this.removed.has(`${model} parallel_tool_calls`) ? {} : { parallel_tool_calls: false }),
+      ...(this.refused(model, "parallel_tool_calls") ? {} : { parallel_tool_calls: false }),
     };
   }
 
@@ -191,7 +208,7 @@ export class OpenAICompatibleProvider implements Provider {
   ): Promise<string> {
     const name = this.model(model);
     const params = () => ({ ...this.options.chatSampling, model: name, messages: this.turns(name, messages) });
-    const send = () => this.complete(params(), onChunk, false, onUsage);
+    const send = () => this.complete(params(), { structured: false, onChunk, onUsage });
     return stripThinking(await this.adapting(name, send));
   }
 
@@ -199,11 +216,9 @@ export class OpenAICompatibleProvider implements Provider {
     messages: ChatMessage[],
     model: string,
     schema: z.ZodType<T>,
-    options: StructuredOptions = {},
+    options?: StructuredOptions,
   ): Promise<T> {
-    return this.chatWithTool(messages, model, toolFor(schema, options), options.onChunk, options.onUsage).then((raw) =>
-      parseStructured(schema, raw),
-    );
+    return structuredViaTool(this, messages, model, schema, options);
   }
 
   async chatWithTool(
@@ -219,12 +234,12 @@ export class OpenAICompatibleProvider implements Provider {
     for (let i = this.chosen.get(name) ?? 0; i < this.strategies.length; i++) {
       const strategy = this.strategies[i]!;
       try {
-        const send = () => this.complete(this.params(strategy, name, messages, tool), onChunk, true, onUsage);
+        const send = () =>
+          this.complete(this.params(strategy, name, messages, tool), { structured: true, onChunk, onUsage });
         const raw = stripThinking(await this.adapting(name, send));
         this.chosen.set(name, i);
         const json = extractJson(raw);
         if (!json) return raw;
-        // Campos opcionais voltam como null no modo estrito; o pacote espera "ausente".
         const strict = strategy === "schema" && this.options.structuredMode === "structured_outputs";
         return strict ? JSON.stringify(stripNulls(JSON.parse(json))) : json;
       } catch (error) {

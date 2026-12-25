@@ -1,12 +1,21 @@
 import type { z } from "zod";
-import { IncompleteResponseError, MissingModelError, PromptNotFoundError } from "../../domain/errors.js";
+import { type IncompleteResponseError, MissingModelError, PromptNotFoundError } from "../../domain/errors.js";
 import type { Step } from "../../domain/generation/steps.js";
 import type { ArtifactKind, Usage } from "../../domain/generation/types.js";
 import type { PromptCatalog } from "../../ports/generation/PromptCatalog.js";
 import type { Provider } from "../../ports/generation/Provider.js";
 import { v1Catalog } from "../../prompts/index.js";
+import {
+  addUsage,
+  DEFAULT_MAX_RETRIES,
+  DEFAULT_RETRY_DELAY_MS,
+  feedbackOf,
+  isRetryable,
+  safely,
+  sleep,
+} from "./attempts.js";
 import { generateStructured } from "./generators/structured.js";
-import { type AttemptError, createState, isRetryable } from "./Pipeline.js";
+import { type AttemptError, createState } from "./Pipeline.js";
 
 export interface ArtifactRequest<T> {
   provider: Provider;
@@ -17,7 +26,6 @@ export interface ArtifactRequest<T> {
   schema: z.ZodType<T>;
   /** Nome da ferramenta enviada ao modelo. Padrão: o fim de `promptRef`, com `_` no lugar dos outros sinais. */
   name?: string;
-  /** Descrição da ferramenta. */
   description?: string;
   /** Material do pedido. Entra no prompt no lugar de `%{context}%`. */
   context: string;
@@ -31,7 +39,6 @@ export interface ArtifactRequest<T> {
   maxRetries?: number;
   /** Espera entre tentativas = retryDelayMs × nº da tentativa. Padrão: 1500. */
   retryDelayMs?: number;
-  /** Texto parcial (streaming). */
   onProgress?: (partial: string) => void;
   /** Tokens de cada requisição, inclusive das retentativas e dos reparos. */
   onUsage?: (usage: Usage) => void;
@@ -47,8 +54,6 @@ export interface ArtifactResult<T> {
 
 const toolName = (promptRef: string) =>
   (promptRef.split(":").at(-1) ?? promptRef).replace(/[^a-zA-Z0-9_]/g, "_").slice(0, 64) || "artefato";
-
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
  * Gera um artefato avulso, fora do pipeline: um prompt e um schema que o app define, com o mesmo tratamento dos
@@ -76,18 +81,15 @@ export async function generateArtifact<T>(request: ArtifactRequest<T>): Promise<
 
   let usage: Usage | undefined;
   const onUsage = (u: Usage) => {
-    usage = {
-      inputTokens: (usage?.inputTokens ?? 0) + u.inputTokens,
-      outputTokens: (usage?.outputTokens ?? 0) + u.outputTokens,
-    };
+    usage = addUsage(usage, u);
     request.onUsage?.(u);
   };
 
-  const max = request.maxRetries ?? 2;
-  const delay = request.retryDelayMs ?? 1500;
+  const maxRetries = request.maxRetries ?? DEFAULT_MAX_RETRIES;
+  const retryDelayMs = request.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS;
   let feedback: IncompleteResponseError | undefined;
   for (let attempt = 0; ; attempt++) {
-    if (attempt > 0) await sleep(delay * attempt);
+    if (attempt > 0) await sleep(retryDelayMs * attempt);
     try {
       const value = (await generateStructured({
         state,
@@ -102,14 +104,11 @@ export async function generateArtifact<T>(request: ArtifactRequest<T>): Promise<
       })) as T;
       return usage ? { value, usage } : { value };
     } catch (error) {
-      // Resposta ruim volta ao modelo com o motivo; senão a retentativa repete o mesmo pedido.
-      feedback = error instanceof IncompleteResponseError && error.snippet ? error : undefined;
-      const willRetry = attempt < max && isRetryable(error);
-      try {
-        request.onError?.({ key: promptRef, attempt: attempt + 1, attempts: max + 1, willRetry, error });
-      } catch (callbackError) {
-        console.error("[generation-core] onError falhou", { promptRef }, callbackError);
-      }
+      feedback = feedbackOf(error);
+      const willRetry = attempt < maxRetries && isRetryable(error);
+      safely("onError", { promptRef }, () =>
+        request.onError?.({ key: promptRef, attempt: attempt + 1, attempts: maxRetries + 1, willRetry, error }),
+      );
       if (!willRetry) throw error;
     }
   }

@@ -1,7 +1,3 @@
-// Converte o JSON de um artefato (como o modelo devolve) em Markdown legível.
-// Portado de deck/src/core/composables/useProjectExport.ts; usado pelo export
-// Markdown do D.E.C.K e pela importação no Sofia (que exibe Markdown).
-
 export const FIELD_LABELS: Record<string, string> = {
   overview: "Visão Geral",
   features: "Funcionalidades",
@@ -41,7 +37,6 @@ const isEmpty = (v: unknown) => v === null || v === "" || (Array.isArray(v) && v
 const bullets = (list: string[]) => list.map((v) => `- ${v}`).join("\n");
 const labelOf = (key: string) => FIELD_LABELS[key] ?? key.replace(/_/g, " ");
 
-/** Um item de lista: título, descrição e os demais campos; listas de objetos descem um nível. */
 function itemLines(item: Record<string, unknown>, level: number): string[] {
   const lines: string[] = [];
   // Item sem título nem nome (requisitos) usa o id, para a descrição não vir antes dele.
