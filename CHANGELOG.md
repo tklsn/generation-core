@@ -1,6 +1,18 @@
 # Changelog
 
 
+## v0.5.2
+
+[compare changes](https://github.com/tklsn/generation-core/compare/v0.5.1...v0.5.2)
+
+### 💅 Refactors
+
+- Separa o estado do pipeline e a leitura da resposta do provedor ([b14f597](https://github.com/tklsn/generation-core/commit/b14f597))
+
+### ❤️ Contributors
+
+- Sidney Alex
+
 ## v0.5.1
 
 [compare changes](https://github.com/tklsn/generation-core/compare/v0.5.0...v0.5.1)
