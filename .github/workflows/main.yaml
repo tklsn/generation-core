@@ -16,7 +16,7 @@ jobs:
   ci:
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write # cria a GitHub Release
       packages: write
     steps:
       - uses: actions/checkout@v4
@@ -41,3 +41,7 @@ jobs:
       - run: npm publish
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # Com as notas do CHANGELOG. A release mais nova fica marcada como Latest.
+      - run: pnpm exec changelogen gh release "$GITHUB_REF_NAME"
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

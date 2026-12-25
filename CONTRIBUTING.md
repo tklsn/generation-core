@@ -73,7 +73,7 @@ Só para quem administra o repositório, porque a `main` só aceita PR dos demai
 pnpm release
 ```
 
-O comando calcula a versão pelos commits, atualiza o `CHANGELOG.md` e envia o commit e a tag. A tag dispara o workflow que confere tudo de novo e publica no GitHub Packages.
+O comando calcula a versão pelos commits, atualiza o `CHANGELOG.md` e envia o commit e a tag. A tag dispara o workflow que confere tudo de novo, publica no GitHub Packages e cria a release, marcada como **Latest**.
 
 ## Licença
 
