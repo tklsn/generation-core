@@ -27,7 +27,7 @@ function unitOf(path: Path): Path {
 function schemaAt(schema: z.ZodType, path: Path): z.ZodType | undefined {
   let current: z.ZodType | undefined = schema;
   for (const key of path) {
-    while (current instanceof z.ZodOptional || current instanceof z.ZodNullable)
+    while (current instanceof z.ZodOptional || current instanceof z.ZodNullable || current instanceof z.ZodDefault)
       current = current.unwrap() as z.ZodType;
     if (current instanceof z.ZodObject && typeof key === "string")
       current = (current.shape as Record<string, z.ZodType>)[key];

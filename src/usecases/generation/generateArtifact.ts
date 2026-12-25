@@ -56,9 +56,9 @@ export const toolName = (promptRef: string) =>
 
 class GenerateArtifact<T> extends UseCase<ArtifactRequest<T>, ArtifactResult<T>> {
   async execute(request: ArtifactRequest<T>): Promise<ArtifactResult<T>> {
-    const { model, promptRef, profile, prompts, locale, maxRetries, retryDelayMs, onError, signal } = request;
+    const { model, promptRef, prompts, locale, maxRetries, retryDelayMs, onError, signal } = request;
     if (!model) throw new MissingModelError();
-    if (typeof profile !== "function") requirePrompt(request, locale, prompts);
+    requirePrompt(request, locale, prompts);
 
     let total: Usage | undefined;
     const onUsage = (usage: Usage) => {

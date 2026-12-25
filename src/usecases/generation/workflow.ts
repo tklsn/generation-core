@@ -39,6 +39,11 @@ const FIXED_SCHEMAS = ["epics", "userStories"];
 
 const builtIns = new Map(DEFAULT_STEPS.map((step) => [step.kind, step]));
 
+/** Formato que os outros passos e os apps leem, nos passos do pacote. */
+export const originalSchema = (kind: string): z.ZodType | undefined => builtIns.get(kind)?.schema;
+
+const REQUIRED = ["promptRef", "name", "schema", "uses"] as const;
+
 const fieldsOf = (schema: z.ZodType) => Object.keys((schema as Partial<z.ZodObject>).shape ?? {});
 
 function checkKind(kind: string, earlier: Set<string>) {
@@ -72,6 +77,14 @@ function checkBuiltIn({ kind, scope, schema }: WorkflowStep) {
     throw new WorkflowError(
       `O \`schema\` do passo "${kind}" precisa manter os campos ${missing.join(", ")}: use \`.extend()\` no original.`,
     );
+  }
+}
+
+function checkRequired(step: WorkflowStep) {
+  const missing = REQUIRED.find((field) => step[field] === undefined);
+  if (missing) throw new WorkflowError(`O passo "${step.kind}" está sem \`${missing}\`.`);
+  if (!("shape" in step.schema)) {
+    throw new WorkflowError(`O \`schema\` do passo "${step.kind}" precisa ser um \`z.object\`.`);
   }
 }
 
@@ -131,6 +144,7 @@ function checkSteps(steps: readonly WorkflowStep[]) {
   checkPhases(steps);
   const earlier = new Set<string>();
   for (const step of steps) {
+    checkRequired(step);
     checkBuiltIn(step);
     checkInputs(step, steps, earlier);
     earlier.add(step.kind);
@@ -143,13 +157,23 @@ function withoutInput({ usesPrevious, ...step }: WorkflowStep, kind: string): Wo
   return { ...step, uses: step.uses.filter(keep), ...(previous?.length ? { usesPrevious: previous } : {}) };
 }
 
+/** Cópia congelada: quem recebe o passo não consegue mudar o workflow de onde ele veio. */
+function frozen(step: WorkflowStep): WorkflowStep {
+  const { uses, usesPrevious } = step;
+  return Object.freeze({
+    ...step,
+    uses: Object.freeze([...uses]),
+    ...(usesPrevious && { usesPrevious: Object.freeze([...usesPrevious]) }),
+  });
+}
+
 /** Os passos do pipeline, na ordem de execução. É imutável: `add`, `change` e `remove` devolvem outro. */
 export class Workflow {
   readonly steps: readonly WorkflowStep[];
 
   constructor(steps: readonly WorkflowStep[]) {
     checkSteps(steps);
-    this.steps = Object.freeze([...steps]);
+    this.steps = Object.freeze(steps.map(frozen));
   }
 
   add<T>(step: NewStep<T>, position: StepPosition = {}): Workflow {
@@ -188,7 +212,10 @@ export class Workflow {
     return index;
   }
 
-  private insertionIndex({ kind, scope, uses }: WorkflowStep, { after, before }: StepPosition): number {
+  private insertionIndex(
+    { kind, scope, uses, usesPrevious = [] }: WorkflowStep,
+    { after, before }: StepPosition,
+  ): number {
     if (after !== undefined && before !== undefined) {
       throw new WorkflowError(`Informe só \`after\` ou só \`before\` para o passo "${kind}".`);
     }
@@ -201,7 +228,9 @@ export class Workflow {
       const anchor = lastOfEpic >= 0 ? lastOfEpic : epics;
       return anchor >= 0 ? anchor + 1 : this.steps.length;
     }
-    return uses.includes("epics") || epics < 0 ? this.steps.length : epics;
+    const inputs = [...uses, ...usesPrevious];
+    const needsEpics = this.steps.slice(epics).some((step) => inputs.includes(step.kind));
+    return needsEpics || epics < 0 ? this.steps.length : epics;
   }
 }
 

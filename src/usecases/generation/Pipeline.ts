@@ -11,13 +11,14 @@ import {
 import type { PipelineState } from "../../domain/generation/types.js";
 import type { PromptCatalog } from "../../ports/generation/PromptCatalog.js";
 import type { Provider } from "../../ports/generation/Provider.js";
+import { invalidResponse, issuesOf } from "../../ports/generation/structured.js";
 import { requirePrompt } from "../../prompts/index.js";
 import { UseCase } from "../UseCase.js";
 import { addUsage, attemptUntilDone, type RetryOptions, safely } from "./attempts.js";
 import { generatorFor } from "./generators/profile.js";
 import type { GenerationSettings, Profile } from "./generators/types.js";
 import { resetStep } from "./state.js";
-import { defaultWorkflow, type Workflow, type WorkflowStep } from "./workflow.js";
+import { defaultWorkflow, originalSchema, type Workflow, type WorkflowStep } from "./workflow.js";
 
 export interface PipelineOptions extends RetryOptions, GenerationSettings {
   provider: Provider;
@@ -57,11 +58,25 @@ const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 const isDone = (step: Step) => step.status() === "SUCCESS";
 
-/** Passo sem prompt é erro de montagem: aparece antes de qualquer chamada. Gerador do app pode não usar prompt. */
-function requirePrompts(steps: readonly WorkflowStep[], { prompts, locale, profile }: PipelineOptions) {
-  for (const step of steps) {
-    if (typeof (step.profile ?? profile) !== "function") requirePrompt(step, locale, prompts);
+const stepsOf = ({ workflow = defaultWorkflow }: PipelineOptions) => workflow.steps;
+
+const modelOf = (definition: WorkflowStep, options: PipelineOptions, state: PipelineState) =>
+  definition.model ?? options.model ?? state.model;
+
+/** Erro de uso aparece antes de chamar o modelo e antes de apagar qualquer resultado. */
+function checkOptions(options: PipelineOptions, state: PipelineState) {
+  const { concurrency = 1, prompts, locale } = options;
+  if (!stepsOf(options).every((step) => modelOf(step, options, state))) throw new MissingModelError();
+  if (!Number.isInteger(concurrency) || concurrency < 1) {
+    throw new RangeError("`concurrency` deve ser um número inteiro a partir de 1.");
   }
+  for (const step of stepsOf(options)) requirePrompt(step, locale, prompts);
+}
+
+/** O schema trocado pelo app ainda precisa gerar o que os outros passos, a exportação e os apps leem. */
+function checkOriginalFormat(kind: string, value: unknown) {
+  const error = originalSchema(kind)?.safeParse(value).error;
+  if (error) throw invalidResponse(issuesOf(error), value, JSON.stringify(value));
 }
 
 class RunPipeline extends UseCase<PipelineState, PipelineState> {
@@ -69,20 +84,20 @@ class RunPipeline extends UseCase<PipelineState, PipelineState> {
 
   constructor(private readonly options: PipelineOptions) {
     super();
-    this.definitions = (options.workflow ?? defaultWorkflow).steps;
+    this.definitions = stepsOf(options);
   }
 
   async execute(state: PipelineState): Promise<PipelineState> {
-    if (!this.definitions.every((definition) => this.modelOf(definition, state))) throw new MissingModelError();
+    checkOptions(this.options, state);
     const { concurrency = 1, signal } = this.options;
-    if (!Number.isInteger(concurrency) || concurrency < 1) {
-      throw new RangeError("`concurrency` deve ser um número inteiro a partir de 1.");
-    }
-    requirePrompts(this.definitions, this.options);
 
     // Erro de um passo já em SUCCESS é resíduo.
     for (const step of listSteps(state, this.definitions)) {
       if (isDone(step)) delete state.errors[stepKey(step)];
+    }
+    // Também é resíduo o erro de um passo que saiu do workflow.
+    for (const key of Object.keys(state.errors)) {
+      if (!this.definitions.some(({ kind }) => key.split(":")[0] === kind)) delete state.errors[key];
     }
 
     const tried = new Set<string>();
@@ -107,10 +122,6 @@ class RunPipeline extends UseCase<PipelineState, PipelineState> {
     if (definition.scope === "epic") return "epic";
     const firstOfEpic = this.definitions.findIndex((d) => d.scope === "epic");
     return firstOfEpic >= 0 && this.definitions.indexOf(definition) > firstOfEpic ? "after" : "before";
-  }
-
-  private modelOf(definition: WorkflowStep, state: PipelineState) {
-    return definition.model ?? this.options.model ?? state.model;
   }
 
   private profileOf(definition: WorkflowStep): Profile | undefined {
@@ -188,7 +199,11 @@ class RunPipeline extends UseCase<PipelineState, PipelineState> {
       maxRetries,
       retryDelayMs,
       beforeEach: () => send("START"),
-      run: async (feedback) => step.save(await this.generate(state, step, feedback)),
+      run: async (feedback) => {
+        const value = await this.generate(state, step, feedback);
+        checkOriginalFormat(step.definition.kind, value);
+        step.save(value);
+      },
       onFailure: (error) => {
         state.errors[key] = messageOf(error);
       },
@@ -210,7 +225,7 @@ class RunPipeline extends UseCase<PipelineState, PipelineState> {
       artifact: definition,
       context: joinContext([step.context(this.contextModeOf(definition)), extraContext?.trim()]),
       language: state.language,
-      model: this.modelOf(definition, state)!,
+      model: modelOf(definition, this.options, state)!,
       feedback,
       provider: definition.provider ?? this.options.provider,
       prompts,
@@ -242,10 +257,8 @@ class RetryArtifact extends UseCase<RetryInput, PipelineState> {
   }
 
   async execute({ state, kind, epicId }: RetryInput): Promise<PipelineState> {
-    const { steps } = this.options.workflow ?? defaultWorkflow;
-    // Antes de apagar: sem o prompt, não há como refazer.
-    requirePrompts(steps, this.options);
-    resetStep(state, steps, kind, epicId);
+    checkOptions(this.options, state);
+    resetStep(state, stepsOf(this.options), kind, epicId);
     this.options.onChange?.(state);
     return new RunPipeline(this.options).execute(state);
   }

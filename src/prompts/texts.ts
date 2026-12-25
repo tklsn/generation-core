@@ -43,4 +43,7 @@ export const DEFAULT_TEXTS: Texts = {
     `e ainda não aparece na lista. Se nada faltar, repita o último item.\n${names}`,
 };
 
-export const textsWith = (custom?: Partial<Texts>): Texts => ({ ...DEFAULT_TEXTS, ...custom });
+export function textsWith(custom: Partial<Texts> = {}): Texts {
+  const informed = Object.fromEntries(Object.entries(custom).filter(([, text]) => text !== undefined));
+  return { ...DEFAULT_TEXTS, ...informed };
+}

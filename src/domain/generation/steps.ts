@@ -42,9 +42,9 @@ export interface StepDefinition extends ArtifactSpec {
    * O que entra no contexto, na ordem: `prompt`, o `kind` de passos anteriores e, nos passos por épico,
    * também `name`, `description` e `features` do épico.
    */
-  uses: string[];
+  uses: readonly string[];
   /** O mesmo, para `contextMode: "previous"`. Padrão: só o último de `uses`. */
-  usesPrevious?: string[];
+  usesPrevious?: readonly string[];
 }
 
 const DOCUMENT_PROMPTS: Record<DocumentKind, keyof typeof OUTPUTS> = {
@@ -159,33 +159,35 @@ interface Slot {
 
 type Statuses = Record<string, AIStatus | undefined>;
 
-const statusIn = (statuses: Statuses, kind: string) => ({
-  status: () => statuses[kind],
+// O estado é lido a cada uso: em `onChange`, o app pode trocar `documents`, `status` ou os épicos por cópias.
+const statusIn = (statuses: () => Statuses, kind: string) => ({
+  status: () => statuses()[kind],
   setStatus: (status: AIStatus) => {
-    statuses[kind] = status;
+    statuses()[kind] = status;
   },
 });
 
 function documentSlot(state: PipelineState, kind: DocumentKind): Slot {
-  const documents = state.documents as Record<string, unknown>;
+  const documents = () => state.documents as Record<string, unknown>;
   return {
-    ...statusIn(state.status as Statuses, kind),
-    content: () => documents[kind],
+    ...statusIn(() => state.status, kind),
+    content: () => documents()[kind],
     save: (value) => {
-      documents[kind] = value;
+      documents()[kind] = value;
     },
-    erase: () => delete documents[kind],
+    erase: () => delete documents()[kind],
   };
 }
 
-function describeEpic({ name, description, features, userStories }: Epic) {
+function describeEpic({ name, description, features, userStories, extras = {} }: Epic) {
   const stories = userStories.map((story) => ({ title: story.title, description: story.description }));
-  return { name, description, features, userStories: stories };
+  const results = Object.entries(extras).map(([kind, { content }]) => [kind, content]);
+  return { name, description, features, userStories: stories, ...Object.fromEntries(results) };
 }
 
 function epicsSlot(state: PipelineState): Slot {
   return {
-    ...statusIn(state.status as Statuses, "epics"),
+    ...statusIn(() => state.status, "epics"),
     content: () => state.epics.map(describeEpic),
     save: (value) => {
       state.epics = (value as EpicList).epics.map<Epic>((e) => ({
@@ -204,14 +206,14 @@ function epicsSlot(state: PipelineState): Slot {
   };
 }
 
-function bddSlot(epic: Epic): Slot {
+function bddSlot(epic: () => Epic): Slot {
   return {
-    ...statusIn(epic.status, "bdd"),
-    content: () => epic.bdd,
+    ...statusIn(() => epic().status, "bdd"),
+    content: () => epic().bdd,
     save: (value) => {
-      epic.bdd = value as Bdd;
+      epic().bdd = value as Bdd;
     },
-    erase: () => delete epic.bdd,
+    erase: () => delete epic().bdd,
   };
 }
 
@@ -223,41 +225,42 @@ function readStories(value: StoryList): UserStory[] {
   }));
 }
 
-function userStoriesSlot(epic: Epic): Slot {
+function userStoriesSlot(epic: () => Epic): Slot {
   return {
-    ...statusIn(epic.status, "userStories"),
-    content: () => epic.userStories.map(({ id: _id, originalId: _originalId, ...story }) => story),
+    ...statusIn(() => epic().status, "userStories"),
+    content: () => epic().userStories.map(({ id: _id, originalId: _originalId, ...story }) => story),
     save: (value) => {
-      epic.userStories = readStories(value as StoryList);
+      epic().userStories = readStories(value as StoryList);
     },
     erase: () => {
-      epic.userStories = [];
+      epic().userStories = [];
     },
   };
 }
 
 /** Passos criados pelo app. */
-function extraSlot(owner: PipelineState | Epic, kind: string): Slot {
-  const entry = () => ((owner.extras ??= {})[kind] ??= { status: "PENDING" });
+function extraSlot(owner: () => PipelineState | Epic, kind: string): Slot {
+  const entry = () => ((owner().extras ??= {})[kind] ??= { status: "PENDING" });
   return {
-    status: () => owner.extras?.[kind]?.status,
+    status: () => owner().extras?.[kind]?.status,
     setStatus: (status) => {
       entry().status = status;
     },
-    content: () => owner.extras?.[kind]?.content,
+    content: () => owner().extras?.[kind]?.content,
     save: (value) => {
       entry().content = value;
     },
-    erase: () => delete owner.extras?.[kind]?.content,
+    erase: () => delete owner().extras?.[kind]?.content,
   };
 }
 
 function projectSlot(state: PipelineState, kind: string): Slot {
   if (kind === "epics") return epicsSlot(state);
-  return isDocumentKind(kind) ? documentSlot(state, kind) : extraSlot(state, kind);
+  return isDocumentKind(kind) ? documentSlot(state, kind) : extraSlot(() => state, kind);
 }
 
-function epicSlot(epic: Epic, kind: string): Slot {
+function epicSlot(state: PipelineState, { id }: Epic, kind: string): Slot {
+  const epic = () => state.epics.find((e) => e.id === id)!;
   if (kind === "bdd") return bddSlot(epic);
   return kind === "userStories" ? userStoriesSlot(epic) : extraSlot(epic, kind);
 }
@@ -266,7 +269,7 @@ function epicSlot(epic: Epic, kind: string): Slot {
 function inputValue(state: PipelineState, definitions: readonly StepDefinition[], input: string, epic?: Epic) {
   if (epic) {
     if (isEpicField(input)) return epic[input];
-    if (definitions.some((d) => d.scope === "epic" && d.kind === input)) return epicSlot(epic, input).content();
+    if (definitions.some((d) => d.scope === "epic" && d.kind === input)) return epicSlot(state, epic, input).content();
   }
   return input === "prompt" ? state.prompt : projectSlot(state, input).content();
 }
@@ -291,7 +294,7 @@ export function listSteps<D extends StepDefinition>(state: PipelineState, defini
   };
   return definitions.flatMap((definition) =>
     definition.scope === "epic"
-      ? state.epics.map((epic) => bind(definition, epicSlot(epic, definition.kind), epic))
+      ? state.epics.map((epic) => bind(definition, epicSlot(state, epic, definition.kind), epic))
       : [bind(definition, projectSlot(state, definition.kind))],
   );
 }
