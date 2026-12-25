@@ -93,7 +93,7 @@ describe("sequência completa", () => {
   });
 });
 
-describe("modo de contexto (D4)", () => {
+describe("modo de contexto", () => {
   async function systemOfStep(mode: "accumulated" | "previous", stepIndex: number) {
     // cada documento devolve um marcador único que aparece no contexto dos passos seguintes
     const provider = new MockProvider((call) => {

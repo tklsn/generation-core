@@ -106,14 +106,23 @@ describe("adaptadores de provedor (fetch simulado, sem rede)", () => {
     );
   });
 
-  it("anthropic envia anthropic-version e openrouter envia os cabeçalhos de identificação", async () => {
-    const sent = async (provider: ProviderName) => {
+  it("os cabeçalhos do app somam-se aos do provedor, e nenhum app é identificado por padrão", async () => {
+    const sent = async (provider: ProviderName, defaultHeaders?: Record<string, string>) => {
       const { fetch, seen } = capture(toolCall("{}"));
-      await createProvider({ provider, apiKey: "k", fetch }).chatWithTool(MESSAGES, "m", TOOL);
+      await createProvider({ provider, apiKey: "k", defaultHeaders, fetch }).chatWithTool(MESSAGES, "m", TOOL);
       return seen[0]!.headers;
     };
-    expect((await sent("anthropic")).get("anthropic-version")).toBe("2023-06-01");
-    expect((await sent("openrouter")).get("x-title")).toBe("Deck");
+    const anthropic = await sent("anthropic", { "X-Title": "Meu app" });
+    expect(anthropic.get("anthropic-version")).toBe("2023-06-01");
+    expect(anthropic.get("x-title")).toBe("Meu app");
+
+    const anonymous = await sent("openrouter");
+    expect(anonymous.get("x-title")).toBeNull();
+    expect(anonymous.get("http-referer")).toBeNull();
+
+    const identified = await sent("openrouter", { "HTTP-Referer": "https://exemplo.com", "X-Title": "Meu app" });
+    expect(identified.get("http-referer")).toBe("https://exemplo.com");
+    expect(identified.get("x-title")).toBe("Meu app");
   });
 
   it.each<ProviderName>(["ollama", "lmstudio"])("%s: json_schema estrito, sem tools, sem chave real", async (name) => {

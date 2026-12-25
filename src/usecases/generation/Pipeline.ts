@@ -25,7 +25,7 @@ export interface PipelineOptions extends RetryOptions, GenerationSettings {
   model?: string;
   /** Os passos a executar. Padrão: `defaultWorkflow`. */
   workflow?: Workflow;
-  /** Padrão: "accumulated" (D4); no perfil "compact", "previous". */
+  /** Padrão: "accumulated"; no perfil "compact", "previous". */
   contextMode?: ContextMode;
   /**
    * Texto somado ao fim do contexto de todos os passos (ex.: decisões e premissas registradas pelo usuário).

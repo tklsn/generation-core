@@ -1,14 +1,67 @@
 # @tklsn/generation-core
 
-Pipeline de geração usado pelo **D.E.C.K** (desktop, grátis) e pelo **Sofia** (online, pago):
+Biblioteca TypeScript que transforma uma ideia em texto ("app de controle de gastos pessoais") em um projeto de software documentado, com o modelo de linguagem que você escolher:
 
 ```
 contexto ampliado → requisitos → plano → escopo → arquitetura → épicos → (BDD + histórias de usuário, por épico)
 ```
 
-O pacote **não** acessa banco, IndexedDB, Electron nem DOM. Ele recebe um provedor de IA, devolve o estado do projeto e avisa cada mudança; quem consome decide onde salvar.
+Serve para quem está fazendo um app, um site ou um script que gera esse tipo de documentação e não quer escrever do zero os prompts, a validação e as retentativas.
 
-O app pode adicionar, trocar e remover passos, com schema, prompt, modelo e validação próprios: [docs/como-expandir.md](docs/como-expandir.md).
+- **Você recebe objetos, não texto solto.** Cada resposta é validada por um schema [zod](https://zod.dev). Se um trecho vem ruim, só ele é pedido de novo, com o motivo.
+- **Dá para parar e continuar.** O que já foi gerado fica; o que falhou pode ser refeito, até com outro provedor.
+- **Provedor à sua escolha.** OpenAI, Anthropic, OpenRouter, Ollama e LM Studio, ou um seu. Há um perfil para modelos locais pequenos.
+- **Os passos são seus.** O app pode adicionar, trocar e remover passos, com schema, prompt, modelo e validação próprios: [docs/como-expandir.md](docs/como-expandir.md).
+- **Não escolhe onde salvar.** O pacote não acessa banco, IndexedDB, Electron nem DOM. Ele altera o estado do projeto e avisa cada mudança; você decide onde guardar.
+
+O resultado é um rascunho feito por um modelo: revise antes de usar. O pacote é mantido pela TKLSN (The Koala Solution) e usado nos apps D.E.C.K e Sofia.
+
+## In English
+
+A TypeScript library that turns a short product idea into structured software project documents: expanded brief, requirements, plan, scope, architecture, epics, BDD scenarios and user stories. It works with OpenAI, Anthropic, OpenRouter, Ollama and LM Studio, validates every answer with zod, and can resume or retry a single step. Storage is up to you.
+
+The package is published to GitHub Packages, which asks for a token even for public packages: see [how to set it up](#instalação).
+
+Requires Node.js 20 or later. See the [minimal example](#exemplo-mínimo); set `language: "en"` to ask for output in English.
+
+**The docs, the built-in prompts and the error messages are in Brazilian Portuguese (pt-BR).** You can [supply your own prompts](docs/como-expandir.md#textos-e-idioma) in another language.
+
+## Instalação
+
+O pacote fica no GitHub Packages, que pede um token até para pacotes públicos.
+
+1. Crie um [token clássico do GitHub](https://github.com/settings/tokens) com a permissão `read:packages` e guarde-o na variável de ambiente `GITHUB_TOKEN`.
+2. No projeto que vai usar o pacote, crie um `.npmrc`:
+
+   ```
+   @tklsn:registry=https://npm.pkg.github.com
+   //npm.pkg.github.com/:_authToken=${GITHUB_TOKEN}
+   ```
+
+3. Instale:
+
+   ```bash
+   pnpm add @tklsn/generation-core
+   ```
+
+Não escreva o token direto no `.npmrc`. Precisa de Node.js 20 ou mais novo. O pacote vem em ESM e CommonJS, com os tipos incluídos.
+
+## Exemplo mínimo
+
+```ts
+import { artifactToMarkdown, createProvider, createState, runPipeline } from "@tklsn/generation-core";
+
+const provider = createProvider({ provider: "openai", apiKey: process.env.OPENAI_API_KEY });
+const state = createState({ title: "Meu app", prompt: "controle de gastos pessoais", model: "gpt-4o-mini" });
+
+await runPipeline(state, { provider });
+
+console.log(state.errors); // vazio se tudo deu certo
+if (state.documents.projectPlan) console.log(artifactToMarkdown(state.documents.projectPlan));
+console.log(state.epics.map((epic) => epic.name));
+```
+
+Um projeto faz várias chamadas ao modelo: 6, mais 2 por épico, sem contar correções. Os tempos medidos estão em [docs/benchmark.md](docs/benchmark.md).
 
 ## Como funciona
 
@@ -125,9 +178,9 @@ await runPipeline(state, {
 
 Nos dois perfis, respostas com molde copiado ("benefício", "condição") ou palavra em loop são rejeitadas. Só o trecho ruim é pedido de novo, com o motivo. Um texto repetido três vezes ou mais numa lista perde as cópias, sem nova pergunta ao modelo. Só é rejeitada a lista feita de um texto só. O reparo está em [howtowork.md](docs/howtowork.md#repair), e os limites de amostragem dos servidores locais, em [como-funciona.md](docs/como-funciona.md#provedores).
 
-### Objetos tipados (0.2, incompatível com 0.1)
+### Objetos tipados
 
-`state.documents[kind]` e `epic.bdd` são **objetos** validados por zod (`ExpandedPrompt`, `RequirementDocument`, `Bdd`…; schemas em `*Schema`). Migração do deck/Sofia (a ponte com o armazenamento guarda string):
+`state.documents[kind]` e `epic.bdd` são **objetos** validados por zod (`ExpandedPrompt`, `RequirementDocument`, `Bdd`…; schemas em `*Schema`). Na versão 0.1 eram strings JSON. Se o seu banco guarda texto, converta na leitura e na gravação:
 
 ```ts
 const docs = parseDocuments({ expandedPrompt: row.expandedPrompt, projectPlan: row.projectPlan }); // string → objeto
@@ -137,12 +190,14 @@ epic.bdd = BddSchema.parse(JSON.parse(stored)); // BDD
 artifactToMarkdown(state.documents.projectPlan); // aceita objeto ou string
 ```
 
-O texto parcial do streaming (`onProgress`) continua sendo string e não deve ser gravado como documento. Fluxo completo de exemplo em `test/flow.test.ts`.
+O texto parcial do streaming (`onProgress`) continua sendo string e não deve ser gravado como documento. Há um fluxo completo, com um banco simulado que guarda strings, em [test/flow.test.ts](test/flow.test.ts).
 
-### `contextMode` (D4)
+### `contextMode`
 
-- `accumulated` (padrão no perfil `default`, como o D.E.C.K): documentos e épicos recebem o prompt e todos os artefatos anteriores. BDD e histórias recebem a descrição e as funcionalidades do épico, e as histórias recebem também o BDD.
-- `previous` (padrão no perfil `compact`, e como o `sofia-engine` hoje): cada documento recebe só o anterior; os épicos, só o contexto ampliado; BDD e histórias, só a descrição do épico. Gasta menos tokens.
+Quanto do que já foi gerado entra no contexto de cada passo:
+
+- `accumulated` (padrão no perfil `default`): documentos e épicos recebem o prompt e todos os artefatos anteriores. BDD e histórias recebem a descrição e as funcionalidades do épico, e as histórias recebem também o BDD.
+- `previous` (padrão no perfil `compact`): cada documento recebe só o anterior; os épicos, só o contexto ampliado; BDD e histórias, só a descrição do épico. Gasta menos tokens.
 
 ### `concurrency`
 
@@ -200,11 +255,11 @@ A versão gravada no export (`generation.promptsVersion`) é sempre a do pacote 
 
 ### Idioma
 
-`language` é o idioma de **saída** (`"pt-BR"`, `"en"`, `"en-US"`…), enviado como instrução em cada passo. Os **prompts** do pacote estão só em pt-BR (D6). Para usar prompts e textos em outro idioma, veja [Textos e idioma](docs/como-expandir.md#textos-e-idioma).
+`language` é o idioma de **saída** (`"pt-BR"`, `"en"`, `"en-US"`…), enviado como instrução em cada passo. Os **prompts** do pacote estão só em pt-BR. Para usar prompts e textos em outro idioma, veja [Textos e idioma](docs/como-expandir.md#textos-e-idioma).
 
 ### Provedores
 
-`createProvider` usa o SDK `openai` contra endpoints compatíveis (Anthropic também, pelo endpoint OpenAI-compatível). Para testes, use `MockProvider` (sem rede). A chave nunca é guardada nem exportada. URLs e modos: [tabela de provedores](docs/como-funciona.md#provedores).
+`createProvider` usa o SDK `openai` contra endpoints compatíveis (Anthropic também, pelo endpoint OpenAI-compatível). Para testes, use `MockProvider` (sem rede). A chave nunca é gravada no estado nem exportada. No navegador o pacote também funciona, se o provedor aceitar chamadas de lá, mas a chave fica visível para quem usa a página. URLs e modos: [tabela de provedores](docs/como-funciona.md#provedores).
 
 ### Exportação
 
@@ -224,31 +279,19 @@ A versão gravada no export (`generation.promptsVersion`) é sempre a do pacote 
 | `exampleFromSchema` | gera um valor de exemplo a partir de um JSON Schema                           |
 | `OutputIssue`       | tipo de um problema (`path` e `message`), o que o `check` de um passo devolve |
 
-## Instalação
-
-Pacote privado no GitHub Packages (org `tklsn`), como os outros `@tklsn/*`. No projeto que consome, crie um `.npmrc`:
-
-```
-@tklsn:registry=https://npm.pkg.github.com
-//npm.pkg.github.com/:_authToken=${GITHUB_TOKEN}
-```
-
-e instale com `pnpm add @tklsn/generation-core`. O token precisa de `read:packages`. Para desenvolvimento local lado a lado, use `"@tklsn/generation-core": "link:../generation-core"`.
-
-## Publicação
-
-Igual aos outros pacotes da org: cada push na `main` roda `.github/workflows/main.yaml`, que executa `npm run release` (formatação, lint, testes, build e `npm publish`). A versão e o `CHANGELOG.md` saem do [changelogen](https://github.com/unjs/changelogen), a partir de commits no padrão Conventional Commits (`feat:`, `fix:` …).
-
-Não é preciso subir a versão no PR: se a versão do `package.json` já foi publicada, o próprio workflow a sobe pelos commits, publica e envia o commit `chore(release)` e a tag. `pnpm changelog` e `pnpm bump` servem para escolher a versão à mão. Em PRs, `.github/workflows/test.yml` roda formatação, lint, testes e build.
-
-## Desenvolvimento
+## Desenvolvimento e contribuição
 
 ```bash
 pnpm install
 pnpm test     # vitest, sem rede
-pnpm lint     # oxlint + tsc --noEmit
-pnpm fmt      # oxfmt
-pnpm build    # dist/ (unbuild: ESM + CJS + tipos)
 ```
 
-Origem do código: portado de `deck/` (`prompts.ts`, `usecases/Starter`, `OpenAICompatibleAdapter`, `partial_json`). Os prompts v1 são idênticos ao export de produção do synomilia (`relatorios/anexos/prompts-producao.json`, no workspace).
+A versão do Node para desenvolver, os outros comandos, o padrão de commits e a publicação de versões estão em [CONTRIBUTING.md](CONTRIBUTING.md). Para entender o código antes de mexer, comece por [docs/como-funciona.md](docs/como-funciona.md).
+
+Achou uma falha de segurança? Não abra uma issue: siga o [SECURITY.md](SECURITY.md).
+
+O código nasceu dentro do D.E.C.K e foi separado neste pacote. As chaves dos prompts começam com `sofia:starter:` por motivo histórico e fazem parte da API pública.
+
+## Licença
+
+[MIT](LICENSE).

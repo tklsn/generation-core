@@ -3,7 +3,6 @@ import type { PromptLocale, PromptTemplate } from "../../domain/generation/types
 /**
  * De onde vêm os prompts. O pacote traz os seus (`v2Catalog`); um app pode passar o próprio catálogo,
  * guardado fora do pacote (ex.: no servidor), para trocar prompts existentes ou registrar novos.
- * O mesmo formato do `PromptCatalog` do Sofia, mais `version`.
  */
 export interface PromptCatalog {
   /** Versão dos prompts deste catálogo, para o app registrar o que gerou cada artefato. */

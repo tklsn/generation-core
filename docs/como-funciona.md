@@ -13,7 +13,7 @@ ideia
              └─ por épico: cenários BDD → histórias de usuário
 ```
 
-O pacote **não** acessa banco, disco, rede (além do provedor de IA), Electron nem DOM. Ele recebe um provedor de IA e um objeto de estado, altera o estado no lugar e avisa cada mudança. Quem o usa (D.E.C.K, Sofia) decide onde salvar.
+O pacote **não** acessa banco, disco, rede (além do provedor de IA), Electron nem DOM. Ele recebe um provedor de IA e um objeto de estado, altera o estado no lugar e avisa cada mudança. Quem o usa decide onde salvar.
 
 Três ideias sustentam tudo:
 
@@ -114,7 +114,7 @@ A ordem é a do workflow. No padrão: os 5 documentos, os épicos, **todo** o BD
 
 ### Contexto por passo
 
-Cada passo recebe o que seu `uses` lista ou, em `previous`, o seu `usesPrevious` (ver [o que entra no contexto](como-expandir.md#o-que-entra-no-contexto)). O que isso dá nos passos do pacote está em [`contextMode`](../README.md#contextmode-d4).
+Cada passo recebe o que seu `uses` lista ou, em `previous`, o seu `usesPrevious` (ver [o que entra no contexto](como-expandir.md#o-que-entra-no-contexto)). O que isso dá nos passos do pacote está em [`contextMode`](../README.md#contextmode).
 
 ## Perfil `compact`: por que é assim
 
@@ -150,11 +150,21 @@ Trocar de provedor é passar outra instância. Um provedor próprio só precisa 
 | ------------ | ---------------------- | ------------------------- | --------------------------------------------- |
 | `openai`     | `api.openai.com/v1`    | `structured_outputs`      | schema estrito; remove `openai/` do modelo    |
 | `anthropic`  | `api.anthropic.com/v1` | `tools`                   | endpoint compatível com OpenAI                |
-| `openrouter` | `openrouter.ai/api/v1` | `tools`                   | cabeçalhos de identificação                   |
+| `openrouter` | `openrouter.ai/api/v1` | `tools`                   | não identifica o app; veja abaixo             |
 | `ollama`     | `localhost:11434/v1`   | `json_schema`             | `max_tokens` 2048; `temperature` 0,2 em texto |
 | `lmstudio`   | `localhost:1234/v1`    | `json_schema`             | idem; aceita `baseURL` de outra máquina       |
 
 A chave de API **nunca** é guardada pelo pacote nem exportada.
+
+`defaultHeaders` soma cabeçalhos aos do provedor. No OpenRouter, serve para identificar o seu app:
+
+```ts
+createProvider({
+  provider: "openrouter",
+  apiKey,
+  defaultHeaders: { "HTTP-Referer": "https://meu-app.com", "X-Title": "Meu app" },
+});
+```
 
 Os servidores locais enviam `max_tokens: 2048`: sem isso, um modelo em loop só para no timeout de 10 min. Em texto livre (`chat`), usam `temperature: 0.2`, porque com o padrão do servidor o granite desvia de idioma e de assunto. Na saída estruturada, temperatura baixa e `frequency_penalty` fizeram o `granite4:350m` entrar em loop, então vale o padrão do servidor.
 
@@ -209,7 +219,7 @@ Os **schemas** das saídas moram em `domain/generation/schemas.ts` e são a font
 | `pipeline.test.ts`                      | ordem, retomada, retentativas, reparo, perfil `compact` (campo a campo, campo cortado, segunda pergunta)    |
 | `providers.test.ts`                     | estratégias, adaptação ao servidor, streaming, recusa e corte                                               |
 | `usage.test.ts`                         | contagem de tokens e preservação no export                                                                  |
-| `flow.test.ts`                          | fluxos completos do D.E.C.K e do Sofia, com export/import v1 e v2                                           |
+| `flow.test.ts`                          | fluxos completos de um app: gerar, salvar, falhar, retomar, exportar e importar (inclusive um arquivo v1)   |
 | `workflow.test.ts`, `expansion.test.ts` | passos do app, montagem, estado trocado no `onChange`, `check`, `filters`, gerador próprio, textos e idioma |
 | `export-v4.test.ts`, `guide.test.ts`    | formato v4; exemplos de [como-expandir.md](como-expandir.md)                                                |
 | `export.test.ts`                        | exportação, importação, migração v1 → v2                                                                    |

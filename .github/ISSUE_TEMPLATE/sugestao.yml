@@ -1,0 +1,28 @@
+name: Sugestão
+description: Uma ideia ou melhoria / Feature request
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Escreva em português ou inglês. / Portuguese or English are both fine.
+
+        Passos, prompts, schemas e validação próprios já podem ser adicionados pelo app, sem mudar o pacote: veja [como expandir](https://github.com/tklsn/generation-core/blob/main/docs/como-expandir.md).
+  - type: textarea
+    id: problem
+    attributes:
+      label: Que problema você quer resolver?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: O que você sugere?
+      description: Se ajudar, mostre como ficaria o código de quem usa o pacote.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternativas
+      description: Opcional. O que você já tentou ou considerou.

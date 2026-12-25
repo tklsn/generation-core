@@ -132,7 +132,7 @@ O contexto entra no prompt no lugar de `%{context}%`. Um prompt sem essa marca n
 
 \* Um passo de projeto não cita passo por épico.
 
-O [`contextMode`](../README.md#contextmode-d4) escolhe a lista:
+O [`contextMode`](../README.md#contextmode) escolhe a lista:
 
 - `accumulated` (padrão): vale `uses`.
 - `previous` (padrão no perfil `compact`): vale `usesPrevious`. Sem ele, vale só o último item de `uses`.
@@ -254,7 +254,7 @@ const prompts: PromptCatalog = { version: "meu-app-1", get: (key) => texts[key] 
 await runPipeline(state, { provider, workflow, prompts });
 ```
 
-As chaves do pacote saem de `listPromptKeys()`. Passo sem prompt lança `PromptNotFoundError` antes de chamar o modelo.
+As chaves do pacote começam com `sofia:starter:` e saem de `listPromptKeys()`. Passo sem prompt lança `PromptNotFoundError` antes de chamar o modelo.
 
 ## Textos e idioma
 

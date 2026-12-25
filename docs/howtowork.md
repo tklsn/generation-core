@@ -137,7 +137,7 @@ Fala o protocolo Chat Completions. Cada pedido tem três recuperações, da mais
 
 ### `UseCase<I, O>`
 
-`src/usecases/UseCase.ts`, interna. Classe abstrata que todo caso de uso herda, com o mesmo contrato dos outros projetos da TKLSN: as dependências entram no construtor e `execute(input)` faz o trabalho. Quem herda dela: `RunPipeline`, `RetryArtifact` e `GenerateArtifact`. As funções públicas só criam a classe e chamam `execute`.
+`src/usecases/UseCase.ts`, interna. Classe abstrata que todo caso de uso herda, com o mesmo contrato: as dependências entram no construtor e `execute(input)` faz o trabalho. Quem herda dela: `RunPipeline`, `RetryArtifact` e `GenerateArtifact`. As funções públicas só criam a classe e chamam `execute`.
 
 `DraftByField` e `Repair` não herdam, porque são etapas internas de um caso de uso, e não algo que o app pede.
 
