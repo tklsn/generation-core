@@ -1,6 +1,44 @@
 # Changelog
 
 
+## v0.5.4
+
+[compare changes](https://github.com/tklsn/generation-core/compare/v0.5.3...v0.5.4)
+
+### 🚀 Enhancements
+
+- O app pode adicionar, trocar e remover passos ([c2af0f4](https://github.com/tklsn/generation-core/commit/c2af0f4))
+- **export:** Formato v4 para projetos com passos do app ([0a13218](https://github.com/tklsn/generation-core/commit/0a13218))
+- Regras de validação e geradores do app ([0da267a](https://github.com/tklsn/generation-core/commit/0da267a))
+- Textos internos e idioma dos prompts configuráveis ([a514c45](https://github.com/tklsn/generation-core/commit/a514c45))
+
+### 🩹 Fixes
+
+- Corrige falhas encontradas na revisão da expansão ([44b8512](https://github.com/tklsn/generation-core/commit/44b8512))
+
+### 💅 Refactors
+
+- Tipos e textos que os apps vão poder expandir ([663779b](https://github.com/tklsn/generation-core/commit/663779b))
+- Os passos do pipeline viram dados ([d904798](https://github.com/tklsn/generation-core/commit/d904798))
+- **provider:** Passa as opções de resposta em um objeto só ([1f4e0d7](https://github.com/tklsn/generation-core/commit/1f4e0d7))
+- A lista conferida pelo compact vem do passo ([d7f4980](https://github.com/tklsn/generation-core/commit/d7f4980))
+- Pipeline e geração avulsa usam a mesma busca de prompt e de perfil ([25d3505](https://github.com/tklsn/generation-core/commit/25d3505))
+- Comentários só onde explicam o porquê ([0f059a2](https://github.com/tklsn/generation-core/commit/0f059a2))
+- Declara `prompts` uma vez e simplifica a busca do schema dos documentos ([3895965](https://github.com/tklsn/generation-core/commit/3895965))
+
+### 📖 Documentation
+
+- Guia de como expandir o pacote ([33fb8b7](https://github.com/tklsn/generation-core/commit/33fb8b7))
+- Cada assunto em um só documento ([3cf37d0](https://github.com/tklsn/generation-core/commit/3cf37d0))
+
+### ✅ Tests
+
+- Reúne a preparação repetida e cobre o único item de uma lista ([8305868](https://github.com/tklsn/generation-core/commit/8305868))
+
+### ❤️ Contributors
+
+- Sidney Alex
+
 ## v0.5.3
 
 [compare changes](https://github.com/tklsn/generation-core/compare/v0.5.2...v0.5.3)
