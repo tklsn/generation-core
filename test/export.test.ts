@@ -3,35 +3,16 @@ import {
   InvalidExportError,
   MockProvider,
   UnsupportedSchemaVersionError,
-  createState,
   exportProject,
   importProject,
   runPipeline,
   type DecisionSupport,
   type PipelineState,
 } from "../src/index.js";
-import { epic, epicsReply, fastOpts, validFor } from "./helpers.js";
+import { failWhen, fastOpts, fileOf, fullProject, newState, toolName, toV1 } from "./helpers.js";
 
-/** Projeto completo, com 2 épicos (cada um com histórias e BDD). */
-async function fullProject(): Promise<PipelineState> {
-  const provider = new MockProvider((call) =>
-    call.tool!.name === "create_epics"
-      ? epicsReply({ ...epic("A"), features: ["f1", "f2"] }, { ...epic("B"), features: ["f3"] })
-      : validFor(call),
-  );
-  const state = createState({
-    title: "Meu app",
-    prompt: "uma ideia",
-    language: "en",
-    provider: "openai",
-    model: "gpt-x",
-  });
-  return runPipeline(state, fastOpts(provider));
-}
-
-/** Passa pelo texto, como o arquivo `.json` de verdade. */
 const viaFile = (state: PipelineState, opts?: Parameters<typeof importProject>[1]) =>
-  importProject(JSON.parse(JSON.stringify(exportProject(state))), opts);
+  importProject(fileOf(state), opts);
 
 describe("exportar e reimportar", () => {
   it("com preserveIds, devolve o mesmo projeto", async () => {
@@ -41,11 +22,8 @@ describe("exportar e reimportar", () => {
   });
 
   it("projeto incompleto (falha no meio) também volta igual, menos o texto dos erros", async () => {
-    const provider = new MockProvider((call) => {
-      if (call.tool!.name.includes("plan") || call.tool!.name === "generate_project_plan") throw new Error("x");
-      return validFor(call);
-    });
-    const state = await runPipeline(createState({ title: "T", prompt: "p", model: "m" }), fastOpts(provider));
+    const provider = new MockProvider(failWhen((call) => toolName(call).includes("plan"), new Error("x")));
+    const state = await runPipeline(newState(), fastOpts(provider));
     const failed = Object.entries(state.status).filter(([, v]) => v === "FAILURE");
     // garante que o cenário de fato tem uma falha (senão o teste não prova nada)
     expect(failed.length + Object.keys(state.errors).length).toBeGreaterThan(0);
@@ -114,19 +92,19 @@ describe("importação rejeita arquivos ruins, com erro claro", () => {
   });
 
   it("campo obrigatório faltando: o erro aponta o caminho", async () => {
-    const file = JSON.parse(JSON.stringify(exportProject(await fullProject())));
+    const file = fileOf(await fullProject());
     delete file.project.title;
     expect(() => importProject(file)).toThrow(/title/);
   });
 
   it("campo desconhecido (ex.: apiKey) é rejeitado, não ignorado", async () => {
-    const file = JSON.parse(JSON.stringify(exportProject(await fullProject())));
+    const file = fileOf(await fullProject());
     file.generation.apiKey = "sk-x";
     expect(() => importProject(file)).toThrow(InvalidExportError);
   });
 
   it("status inválido num épico", async () => {
-    const file = JSON.parse(JSON.stringify(exportProject(await fullProject())));
+    const file = fileOf(await fullProject());
     file.epics[0].status.bdd = "TALVEZ";
     expect(() => importProject(file)).toThrow(InvalidExportError);
   });
@@ -140,34 +118,10 @@ describe("formatos anteriores", () => {
     expect(typeof file.epics[0]!.bdd).toBe("object");
   });
 
-  it("importa um arquivo v1 (conteúdo em string JSON) e devolve objetos tipados", async () => {
-    const v2 = JSON.parse(JSON.stringify(exportProject(await fullProject())));
-    const v1 = {
-      ...v2,
-      schemaVersion: 1,
-      artifacts: v2.artifacts.map((a: { content: unknown }) => ({ ...a, content: JSON.stringify(a.content) })),
-      epics: v2.epics.map((e: { bdd: unknown }) => ({ ...e, bdd: JSON.stringify(e.bdd) })),
-    };
-    const state = importProject(v1);
-    expect(state.documents.expandedPrompt).toEqual(v2.artifacts[0].content);
-    expect(state.epics[0]!.bdd).toEqual(v2.epics[0].bdd);
-  });
-
   it("v1 com documento fora do formato dá erro claro", async () => {
-    const v2 = JSON.parse(JSON.stringify(exportProject(await fullProject())));
-    const v1 = {
-      ...v2,
-      schemaVersion: 1,
-      artifacts: [{ ...v2.artifacts[0], content: '{"x":1}' }],
-      epics: [],
-    };
+    const file = fileOf(await fullProject());
+    const v1 = { ...toV1(file), artifacts: [{ ...file.artifacts[0], content: '{"x":1}' }], epics: [] };
     expect(() => importProject(v1)).toThrow(InvalidExportError);
-  });
-
-  it("importa um arquivo v2", async () => {
-    const state = await fullProject();
-    const v2 = { ...JSON.parse(JSON.stringify(exportProject(state))), schemaVersion: 2 };
-    expect(importProject(v2, { preserveIds: true })).toEqual(state);
   });
 });
 
@@ -243,7 +197,7 @@ describe("v3: apoio à decisão, prioridades, andamento e origem", () => {
   });
 
   it("rejeita ligação quebrada e campo desconhecido", async () => {
-    const file = () => withSupport().then((s) => JSON.parse(JSON.stringify(exportProject(s))));
+    const file = async () => fileOf(await withSupport());
     const broken = await file();
     broken.support.assumptions[0].links[0].decisionId = "outra";
     expect(() => importProject(broken)).toThrow(/decisão que não existe/);

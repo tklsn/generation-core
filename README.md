@@ -8,16 +8,15 @@ contexto ampliado → requisitos → plano → escopo → arquitetura → épico
 
 O pacote **não** acessa banco, IndexedDB, Electron nem DOM. Ele recebe um provedor de IA, devolve o estado do projeto e avisa cada mudança; quem consome decide onde salvar.
 
+O app pode adicionar, trocar e remover passos, com schema, prompt, modelo e validação próprios: [docs/como-expandir.md](docs/como-expandir.md).
+
 ## Como funciona
 
-Explicação completa da arquitetura, dos perfis e dos provedores: [docs/como-funciona.md](docs/como-funciona.md).
-
 - **Estado** (`PipelineState`): um objeto simples com os documentos, os épicos (com histórias e BDD), o status de cada artefato e o último erro. O pacote o altera no lugar e chama `onChange(state)` a cada mudança. É onde você persiste.
-- **`runPipeline(state, opts)`** roda ou continua: pula o que está em `SUCCESS` e tenta de novo o que falhou. Cada artefato tem 1 + 2 tentativas; pedido recusado (4xx, menos 408 e 429) e timeout não são repetidos. Se um documento falhar, o pipeline para (`status = FAILURE`, motivo em `state.errors`). Falha de artefato **não lança**; só erro de uso (ex.: sem modelo) ou erro lançado pelo seu `onChange`.
-- **`retryArtifact(state, opts, kind, epicId?)`** refaz um artefato reaproveitando o que veio antes. Refazer um documento apaga os seguintes e os épicos; `userStories` e `bdd` refazem só aquele artefato (num épico ou em todos). Passe outro `provider` para trocar de provedor.
-- **Saída estruturada**: cada provedor começa no seu modo (`response_format` json_schema ou function calling sem chamadas em paralelo). Se o servidor recusar o pedido, cai para tool com `tool_choice: "required"`, depois `"auto"` e, por último, para o schema escrito na mensagem. O formato que funcionou fica guardado por modelo, enquanto o provedor existir. Recusa e corte por tokens viram `ModelRefusalError` e `ResponseTruncatedError`. Vale para APIs compatíveis com Chat Completions.
-- **Máquina de estados** (`src/domain/generation/machine.ts`): `START`, `SUCCEED`, `FAIL` e `RESET` são as únicas mudanças de status. Ordem: documentos, épicos, todo o BDD, todas as histórias. Com `concurrency` maior que 1, as histórias de um épico esperam só o BDD dele.
-- **Onde fica cada coisa:** `src/usecases/generation/Pipeline.ts` cuida só de ordem, retentativas e estado. Quem gera o conteúdo é um _gerador_ por perfil, em `generators/` (`structured.ts` para `default`, `compact.ts` para `compact`). O provedor OpenAI e compatíveis está em `src/adapters/generation/` (a classe) e `openai/` (texto, mensagens e classificação de erros). Provedor novo = implementar `Provider`; perfil novo = um `Generator`.
+- **`runPipeline(state, opts)`** roda ou continua: pula o que está em `SUCCESS` e tenta de novo o que falhou. Falha de artefato não lança exceção: o motivo fica em `state.errors`.
+- **`retryArtifact(state, opts, kind, epicId?)`** refaz um artefato reaproveitando o que veio antes. Um passo de projeto, como um documento, apaga também os seguintes e os épicos; um passo por épico, como `bdd`, refaz só ele mesmo. Passe outro `provider` para trocar de provedor.
+
+Por onde cada chamada passa: [docs/howtowork.md](docs/howtowork.md). Arquitetura, decisões, provedores e erros: [docs/como-funciona.md](docs/como-funciona.md).
 
 ```ts
 import {
@@ -44,17 +43,15 @@ await runPipeline(state, {
   onChange: (s) => save(s), // persistência é sua
   onProgress: (kind, partial, epicId) => {}, // texto parcial (streaming)
   onError: ({ key, attempt, willRetry, error }) => {}, // cada tentativa que falha
-  concurrency: 4, // épicos em paralelo; em servidor local, deixe 1
+  concurrency: 4, // passos de épico em paralelo; em servidor local, deixe 1
 });
 
 // algo falhou? corrija o provedor/modelo e refaça só o que falhou
 await retryArtifact(state, { provider: otherProvider, model: "outro" }, "projectPlan");
 
-const file = exportProject(state); // JSON versionado (schemaVersion 3; importa v1, v2 e v3)
+const file = exportProject(state); // JSON versionado (schemaVersion 3, ou 4 com dados do app; importa v1 a v4)
 const copy = importProject(file); // ids novos; { preserveIds: true } mantém os ids
 ```
-
-Erro lançado por `onProgress` ou `onError` vai para o console e não derruba a geração.
 
 ### Perfis
 
@@ -119,22 +116,18 @@ await runPipeline(state, {
 });
 ```
 
-- O total é acumulado, incluindo retentativas, correções de campo e `retryArtifact`. Para saber o gasto de uma execução, subtraia o valor anterior.
+- O total chega junto do `onChange` seguinte e é acumulado, incluindo retentativas, correções de campo e `retryArtifact`. Para saber o gasto de uma execução, subtraia o valor anterior.
 - Vai no export (`generation.usage`) e volta no import.
 - Fica ausente se o servidor não informar os tokens. Nos modelos com raciocínio, os tokens de raciocínio contam como saída.
 - Chamando o provedor direto, passe `onUsage`: quarto argumento de `chat`, quinto de `chatWithTool` e `options.onUsage` em `chatWithStructuredOutput`. Um `Provider` próprio precisa chamá-lo para que `state.usage` seja preenchido.
 
 ### Proteções contra respostas ruins
 
-- Respostas com molde copiado ("benefício", "condição"), palavra em loop ou item repetido são rejeitadas nos dois perfis. Só o trecho ruim é pedido de novo, com o motivo.
-- `ollama` e `lmstudio` enviam `max_tokens: 2048`; sem isso, um modelo em loop só para no timeout de 10 min.
-- Em texto livre (`chat`), `ollama` e `lmstudio` usam `temperature: 0.2`. Na saída estruturada, temperatura baixa e `frequency_penalty` fizeram o `granite4:350m` entrar em loop, então vale o padrão do servidor.
+Nos dois perfis, respostas com molde copiado ("benefício", "condição") ou palavra em loop são rejeitadas. Só o trecho ruim é pedido de novo, com o motivo. Um texto repetido três vezes ou mais numa lista perde as cópias, sem nova pergunta ao modelo. Só é rejeitada a lista feita de um texto só. O reparo está em [howtowork.md](docs/howtowork.md#repair), e os limites de amostragem dos servidores locais, em [como-funciona.md](docs/como-funciona.md#provedores).
 
 ### Objetos tipados (0.2, incompatível com 0.1)
 
-`state.documents[kind]` e `epic.bdd` são **objetos** validados por zod (`ExpandedPrompt`, `RequirementDocument`, `Bdd`…; schemas em `*Schema`). Cada passo pede ao provedor uma saída estruturada (`Provider.chatWithStructuredOutput`, opcional: sem ele o pacote usa `chatWithTool` + zod). Campo inválido não refaz o artefato: só o item ou campo com problema é pedido de novo com o motivo e o valor atual (`corrigir_trecho`); item sem conserto é descartado se a lista tiver outros.
-
-Migração do deck/Sofia (a ponte com o armazenamento guarda string):
+`state.documents[kind]` e `epic.bdd` são **objetos** validados por zod (`ExpandedPrompt`, `RequirementDocument`, `Bdd`…; schemas em `*Schema`). Migração do deck/Sofia (a ponte com o armazenamento guarda string):
 
 ```ts
 const docs = parseDocuments({ expandedPrompt: row.expandedPrompt, projectPlan: row.projectPlan }); // string → objeto
@@ -148,14 +141,21 @@ O texto parcial do streaming (`onProgress`) continua sendo string e não deve se
 
 ### `contextMode` (D4)
 
-- `accumulated` (padrão no perfil `default`, como o D.E.C.K): documentos e épicos recebem o prompt e todos os artefatos anteriores; BDD e histórias recebem os dados do próprio épico.
-- `previous` (padrão no perfil `compact`, e como o `sofia-engine` hoje): cada documento recebe só o anterior; os épicos, só o contexto ampliado; BDD e histórias, só a descrição do épico.
+- `accumulated` (padrão no perfil `default`, como o D.E.C.K): documentos e épicos recebem o prompt e todos os artefatos anteriores. BDD e histórias recebem a descrição e as funcionalidades do épico, e as histórias recebem também o BDD.
+- `previous` (padrão no perfil `compact`, e como o `sofia-engine` hoje): cada documento recebe só o anterior; os épicos, só o contexto ampliado; BDD e histórias, só a descrição do épico. Gasta menos tokens.
 
 ### `concurrency`
 
 Quantos passos de épico (BDD e histórias) rodam ao mesmo tempo, em `runPipeline` e `retryArtifact`. O padrão é 1. Com um provedor remoto, `concurrency: 4` encurta bastante projetos com muitos épicos: no `gpt-6-luna`, o BDD e as histórias de 4 épicos levaram 127 s, contra 504 s em série (uma execução de cada). Os documentos e a lista de épicos continuam em série, e as histórias de um épico sempre esperam o BDD dele. Se esse BDD falhar, as histórias que o usariam ficam para a execução seguinte.
 
 Um valor alto pode esbarrar no limite de requisições do provedor (erro 429). Servidor local costuma atender um pedido por vez: deixe em 1. Com mais de 1, `onProgress` intercala textos de épicos diferentes; use o `epicId` para separá-los.
+
+### Retentativas
+
+- `runPipeline`, `retryArtifact` e `generateArtifact`: `maxRetries` é o número de tentativas além da primeira (padrão: 2). `retryDelayMs` é a base da espera, multiplicada pelo número da tentativa (padrão: 1500).
+- `createProvider`: `retryDelayMs` é a espera antes da única repetição de uma falha de rede, 429 ou 502 em diante (padrão: 2000). Se o servidor pedir mais tempo, até 60 s, vale o pedido dele. Não há `maxRetries` no provedor.
+
+Quais erros são repetidos: [tabela de erros](docs/como-funciona.md#erros).
 
 ### Cancelar
 
@@ -168,7 +168,7 @@ controller.abort(); // interrompe o pedido em andamento
 await run; // devolve o estado; o passo interrompido volta a PENDING
 ```
 
-O que já estava pronto fica, e chamar `runPipeline` de novo continua dali. `generateArtifact` não tem estado para devolver: ele lança o motivo do cancelamento. Um `Provider` próprio recebe o `signal` como último argumento; se o ignorar, o pedido em andamento termina, mas nenhum outro começa.
+O que já estava pronto fica, e chamar `runPipeline` de novo continua dali. `generateArtifact` não tem estado para devolver: ele lança o motivo do cancelamento.
 
 ### `extraContext`
 
@@ -193,36 +193,36 @@ const prompts: PromptCatalog = {
 };
 ```
 
-- **No pipeline:** `runPipeline(state, { provider, prompts })` e `retryArtifact` procuram cada chave primeiro em `prompts` e, se não acharem, usam o do pacote. Assim dá para trocar só um passo.
-- **Texto como está:** o prompt do catálogo vai como o app escreveu, só com `%{nome}%` trocado pelos parâmetros (`context`, `general_instructions`, `lang`). O pedido de detalhe no fim do texto só entra nos prompts do pacote.
-- **Artefato avulso:** `generateArtifact` roda um prompt e um schema zod do app fora do pipeline, com o mesmo tratamento dos passos: saída estruturada, reparo só do campo ou item com problema, retentativas e a resposta ruim devolvida ao modelo. Não lê nem grava estado.
+- **No pipeline:** `runPipeline(state, { provider, prompts })` e `retryArtifact` procuram cada chave primeiro em `prompts` e, se não acharem, usam o do pacote. Assim dá para trocar só um passo. A ordem completa e os parâmetros estão em [Prompts](docs/como-expandir.md#prompts).
+- **Artefato avulso:** `generateArtifact` roda um prompt e um schema zod do app fora do pipeline. Ver [geração avulsa](docs/como-expandir.md#geração-avulsa).
 
-```ts
-const { value, usage } = await generateArtifact({
-  provider,
-  model: "gpt-5.4-mini",
-  prompts, // o catálogo do app
-  promptRef: "meu-app:decisao:premissas",
-  schema: ExtractSchema, // zod, definido no app
-  context: material, // entra em %{context}%
-  language: "pt-BR",
-  params: { limite: "10" }, // outros %{nome}% do prompt
-});
-```
-
-Prompt que não está no catálogo nem no pacote lança `PromptNotFoundError` antes de chamar o modelo. A versão gravada no export (`generation.promptsVersion`) é sempre a do pacote instalado (`PROMPTS_VERSION`), mesmo que o projeto tenha sido gerado com outra.
+A versão gravada no export (`generation.promptsVersion`) é sempre a do pacote instalado (`PROMPTS_VERSION`), mesmo que o projeto tenha sido gerado com outra.
 
 ### Idioma
 
-`language` é o idioma de **saída** (`"pt-BR"`, `"en"`, `"en-US"`…), enviado como instrução em cada passo. Os **prompts** do pacote estão só em pt-BR (D6); `getPrompt(key, params, "en-US")` lança `PromptLocaleNotAvailableError` até existir a tradução. Prompts versionados em `src/prompts/`; texto novo = nova versão.
+`language` é o idioma de **saída** (`"pt-BR"`, `"en"`, `"en-US"`…), enviado como instrução em cada passo. Os **prompts** do pacote estão só em pt-BR (D6). Para usar prompts e textos em outro idioma, veja [Textos e idioma](docs/como-expandir.md#textos-e-idioma).
 
 ### Provedores
 
-`createProvider` usa o SDK `openai` contra endpoints compatíveis (Anthropic também, pelo endpoint OpenAI-compatível). Para testes, use `MockProvider` (sem rede). A chave nunca é guardada nem exportada.
+`createProvider` usa o SDK `openai` contra endpoints compatíveis (Anthropic também, pelo endpoint OpenAI-compatível). Para testes, use `MockProvider` (sem rede). A chave nunca é guardada nem exportada. URLs e modos: [tabela de provedores](docs/como-funciona.md#provedores).
 
-### Formato de exportação
+### Exportação
 
-`exportProject` / `importProject` / `ExportV3Schema` (zod, `strict`; `ExportV1Schema` e `ExportV2Schema` só para ler arquivos antigos). Versão desconhecida → `UnsupportedSchemaVersionError`; arquivo inválido ou com campo extra → `InvalidExportError` com o caminho do campo. Documentos e BDD vão como objetos tipados. Arquivos v1 (strings JSON) são convertidos ao importar; se um documento não bater com o formato, `InvalidExportError` aponta o campo. O que vai no arquivo e o que cada app guarda: [docs/formato-do-projeto.md](docs/formato-do-projeto.md).
+`exportProject` gera o JSON do projeto e `importProject` o lê de volta, de qualquer versão (v1 a v4). `artifactToMarkdown` converte um artefato em Markdown legível. O que vai no arquivo, os schemas e os erros: [docs/formato-do-projeto.md](docs/formato-do-projeto.md).
+
+### Outros utilitários
+
+| Exportado           | Para que serve                                                                |
+| ------------------- | ----------------------------------------------------------------------------- |
+| `FIELD_LABELS`      | títulos dos campos usados por `artifactToMarkdown`                            |
+| `DOCUMENT_KINDS`    | os `kind` dos cinco documentos, na ordem                                      |
+| `STORY_PRIORITIES`  | prioridades de uma história: `must`, `should`, `could`, `wont`                |
+| `STORY_PROGRESS`    | andamentos de uma história: `PENDING`, `DOING`, `DONE`                        |
+| `parseStructured`   | lê o JSON de uma resposta e valida com um schema zod; lança se não servir     |
+| `toolFor`           | monta a definição de tool (JSON Schema) a partir de um schema zod             |
+| `toStrictSchema`    | ajusta o schema de uma tool ao modo estrito da OpenAI                         |
+| `exampleFromSchema` | gera um valor de exemplo a partir de um JSON Schema                           |
+| `OutputIssue`       | tipo de um problema (`path` e `message`), o que o `check` de um passo devolve |
 
 ## Instalação
 

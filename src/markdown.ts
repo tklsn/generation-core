@@ -35,9 +35,9 @@ export const FIELD_LABELS: Record<string, string> = {
 const isStringArray = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === "string");
 const isEmpty = (v: unknown) => v === null || v === "" || (Array.isArray(v) && v.length === 0);
 const bullets = (list: string[]) => list.map((v) => `- ${v}`).join("\n");
-const labelOf = (key: string) => FIELD_LABELS[key] ?? key.replace(/_/g, " ");
+const labelOf = (key: string, labels: Record<string, string>) => labels[key] ?? key.replace(/_/g, " ");
 
-function itemLines(item: Record<string, unknown>, level: number): string[] {
+function itemLines(item: Record<string, unknown>, level: number, labels: Record<string, string>): string[] {
   const lines: string[] = [];
   // Item sem título nem nome (requisitos) usa o id, para a descrição não vir antes dele.
   const titleKey = item.title ? "title" : item.name ? "name" : "id";
@@ -48,21 +48,21 @@ function itemLines(item: Record<string, unknown>, level: number): string[] {
     lines.push(lines.length ? item.description : `\n${item.description}`);
   for (const [key, value] of Object.entries(item)) {
     if (key === titleKey || key === "description" || isEmpty(value)) continue;
-    if (isStringArray(value)) lines.push(`\n_${labelOf(key)}_\n`, bullets(value));
+    if (isStringArray(value)) lines.push(`\n_${labelOf(key, labels)}_\n`, bullets(value));
     else if (Array.isArray(value)) {
-      lines.push(`\n_${labelOf(key)}_\n`);
-      for (const child of value) lines.push(...itemLines(child as Record<string, unknown>, level + 1));
-    } else if (typeof value === "object") lines.push(...itemLines(value as Record<string, unknown>, level + 1));
-    else lines.push(`\n_${labelOf(key)}_: ${String(value as string | number | boolean)}`);
+      lines.push(`\n_${labelOf(key, labels)}_\n`);
+      for (const child of value) lines.push(...itemLines(child as Record<string, unknown>, level + 1, labels));
+    } else if (typeof value === "object") lines.push(...itemLines(value as Record<string, unknown>, level + 1, labels));
+    else lines.push(`\n_${labelOf(key, labels)}_: ${String(value as string | number | boolean)}`);
   }
   return lines;
 }
 
 /**
  * Artefato (objeto tipado ou o JSON em string) → Markdown. Texto que não é um objeto JSON volta como está
- * (ex.: um documento que já é Markdown).
+ * (ex.: um documento que já é Markdown). `labels` dá o título dos campos do app e troca os de `FIELD_LABELS`.
  */
-export function artifactToMarkdown(content: string | object): string {
+export function artifactToMarkdown(content: string | object, labels?: Record<string, string>): string {
   let obj: unknown = content;
   if (typeof content === "string") {
     try {
@@ -75,16 +75,17 @@ export function artifactToMarkdown(content: string | object): string {
     return typeof content === "string" ? content : JSON.stringify(content);
 
   const record = obj as Record<string, unknown>;
+  const allLabels = { ...FIELD_LABELS, ...labels };
   const lines: string[] = [];
   if (typeof record.section_title === "string") lines.push(`### ${record.section_title}\n`);
 
   for (const [key, value] of Object.entries(record)) {
     if (key === "section_title" || isEmpty(value)) continue;
-    lines.push(`\n**${labelOf(key)}**\n`);
+    lines.push(`\n**${labelOf(key, allLabels)}**\n`);
     if (typeof value === "string") lines.push(value);
     else if (isStringArray(value)) lines.push(bullets(value));
     else if (Array.isArray(value)) {
-      for (const item of value) lines.push(...itemLines(item as Record<string, unknown>, 4));
+      for (const item of value) lines.push(...itemLines(item as Record<string, unknown>, 4, allLabels));
     }
   }
   return lines.join("\n");

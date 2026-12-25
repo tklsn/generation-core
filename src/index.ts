@@ -20,11 +20,18 @@ export {
   v1Catalog,
   v2Catalog,
 } from "./prompts/index.js";
-export type { PromptCatalog, PromptTemplate } from "./ports/generation/PromptCatalog.js";
+export type { PromptCatalog } from "./ports/generation/PromptCatalog.js";
+export type { TextFilter } from "./junk.js";
+export { DEFAULT_TEXTS } from "./prompts/texts.js";
+export type { Texts } from "./prompts/texts.js";
+export { askModel, draftOf, generateFrom } from "./usecases/generation/generators/structured.js";
+export type { Generation, GenerationSettings, Generator, Profile } from "./usecases/generation/generators/types.js";
 export { generateArtifact } from "./usecases/generation/generateArtifact.js";
 export type { ArtifactRequest, ArtifactResult } from "./usecases/generation/generateArtifact.js";
 export { DOCUMENT_KINDS, DOCUMENT_STEPS } from "./domain/generation/steps.js";
-export type { ContextMode } from "./domain/generation/steps.js";
+export type { ContextMode, StepDefinition } from "./domain/generation/steps.js";
+export { defaultWorkflow, Workflow } from "./usecases/generation/workflow.js";
+export type { NewStep, StepPosition, WorkflowStep } from "./usecases/generation/workflow.js";
 export { retryArtifact, runPipeline } from "./usecases/generation/Pipeline.js";
 export type { PipelineOptions } from "./usecases/generation/Pipeline.js";
 export { createState } from "./usecases/generation/state.js";

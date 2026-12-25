@@ -3,27 +3,27 @@ import { IncompleteResponseError } from "../../../domain/errors.js";
 import type { ChatMessage } from "../../../domain/generation/types.js";
 import { describeIssues, pathText } from "../../../json.js";
 import { chatStructured, type StructuredOptions } from "../../../ports/generation/structured.js";
-import { getPrompt } from "../../../prompts/index.js";
+import { buildPrompt } from "../../../prompts/index.js";
+import { type Texts, textsWith } from "../../../prompts/texts.js";
 import { repair } from "../validate.js";
 import type { Generation, Generator } from "./types.js";
-
-const langInstruction = (language: string) => `Você deve retornar os resultados no seguinte idioma: ${language}`;
 
 const MAX_CURRENT_LENGTH = 1200;
 
 export const truncate = (text: string, max: number) => (text.length > max ? `${text.slice(0, max).trimEnd()}…` : text);
 
-const correction = (error: IncompleteResponseError): ChatMessage[] => [
+const correction = (error: IncompleteResponseError, texts: Texts): ChatMessage[] => [
   { role: "assistant", content: error.snippet! },
-  { role: "user", content: `Sua resposta foi rejeitada: ${error.reason}. Refaça corrigindo isso.` },
+  { role: "user", content: texts.rejected(error.reason!) },
 ];
 
-function promptOf({ artifact, context, language, prompts, params }: Generation): string {
-  return getPrompt(
-    artifact.promptRef,
-    { ...params, context, general_instructions: langInstruction(language), lang: language },
-    undefined,
+function promptOf({ artifact, context, language, locale, prompts, params }: Generation, texts: Texts): string {
+  return buildPrompt(
+    artifact,
+    { ...params, context, general_instructions: texts.language(language), lang: language },
+    locale,
     prompts,
+    texts.detail,
   );
 }
 
@@ -41,14 +41,14 @@ export const askModel = <T>(
   options: Pick<StructuredOptions, "name" | "description" | "onChunk">,
 ): Promise<T> => chatStructured(provider, messages, model, schema, { ...options, onUsage, signal });
 
-/** O artefato inteiro em uma chamada. */
 function draftWhole(header: string, generation: Generation) {
   const { artifact, onProgress, feedback } = generation;
+  const texts = textsWith(generation.texts);
   const messages: ChatMessage[] = [
     { role: "system", content: header },
-    { role: "user", content: "Execute a tarefa descrita acima." },
+    { role: "user", content: texts.start },
   ];
-  if (feedback) messages.push(...correction(feedback));
+  if (feedback) messages.push(...correction(feedback, texts));
 
   const { name, description, schema } = artifact;
   return askModel(generation, messages, schema, { name, description, onChunk: onProgress }).catch(draftOf);
@@ -58,21 +58,25 @@ function draftWhole(header: string, generation: Generation) {
 export const generateFrom =
   (createDraft: (header: string, generation: Generation) => Promise<unknown>): Generator =>
   async (generation) => {
-    const header = promptOf(generation);
+    const texts = textsWith(generation.texts);
+    const header = promptOf(generation, texts);
     return repair(
-      generation.artifact.schema,
+      generation.artifact,
       await createDraft(header, generation),
       async (sub, path, current, issues) => {
+        // Campo que não veio não tem JSON.
+        const json: string | undefined = JSON.stringify(current);
+        const request = texts.repair({
+          prompt: header,
+          path: pathText(path),
+          problem: describeIssues(issues),
+          current: json && truncate(json, MAX_CURRENT_LENGTH),
+        });
         const fixed = await askModel(
           generation,
           [
-            { role: "system", content: "Você corrige um trecho de um JSON. Responda só com a ferramenta." },
-            {
-              role: "user",
-              content:
-                `${header}\n\nO trecho «${pathText(path)}» veio com problema: ${describeIssues(issues)}.\n` +
-                `Valor atual: ${truncate(JSON.stringify(current) ?? "ausente", MAX_CURRENT_LENGTH)}\nRefaça somente esse trecho.`,
-            },
+            { role: "system", content: texts.repairRole },
+            { role: "user", content: request },
           ],
           z.object({ value: sub }),
           // `onChunk` vazio só para usar stream: nele o timeout não conta a duração da resposta inteira.
@@ -80,6 +84,7 @@ export const generateFrom =
         );
         return fixed.value;
       },
+      generation.filters,
     );
   };
 

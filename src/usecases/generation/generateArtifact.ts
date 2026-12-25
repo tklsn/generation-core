@@ -1,21 +1,29 @@
 import type { z } from "zod";
-import { type IncompleteResponseError, MissingModelError, PromptNotFoundError } from "../../domain/errors.js";
-import type { Usage } from "../../domain/generation/types.js";
-import type { PromptCatalog } from "../../ports/generation/PromptCatalog.js";
+import { type IncompleteResponseError, MissingModelError, type OutputIssue } from "../../domain/errors.js";
+import type { PromptTemplate, Usage } from "../../domain/generation/types.js";
 import type { Provider } from "../../ports/generation/Provider.js";
-import { v2Catalog } from "../../prompts/index.js";
+import { requirePrompt } from "../../prompts/index.js";
 import { UseCase } from "../UseCase.js";
 import { addUsage, attemptUntilDone, type RetryOptions, safely } from "./attempts.js";
-import { generateStructured } from "./generators/structured.js";
+import { generatorFor } from "./generators/profile.js";
+import type { GenerationSettings, Profile } from "./generators/types.js";
 import { DEFAULT_LANGUAGE } from "./state.js";
 
-export interface ArtifactRequest<T> extends RetryOptions {
+export interface ArtifactRequest<T> extends RetryOptions, GenerationSettings {
   provider: Provider;
   model: string;
   /** Chave do prompt, procurada em `prompts` e depois nos do pacote (ex.: "meu-app:decisao:premissas"). */
   promptRef: string;
+  /** Texto do prompt, para quem não usa um catálogo. */
+  prompt?: PromptTemplate;
   /** Schema zod da saída. A resposta é validada e, se preciso, refeita só no campo ou item com problema. */
   schema: z.ZodType<T>;
+  /** Regra do app sobre o artefato inteiro, já no formato do `schema`. Devolve os problemas; vazio aceita. */
+  check?: (value: T) => OutputIssue[];
+  /** Lista que o perfil "compact" confere com uma segunda pergunta. */
+  keyList?: string;
+  /** "default" (o artefato em uma chamada), "compact" (campo a campo) ou um gerador do app. */
+  profile?: Profile;
   /** Nome da ferramenta enviada ao modelo. Padrão: o fim de `promptRef`, com `_` no lugar dos outros sinais. */
   name?: string;
   description?: string;
@@ -23,8 +31,6 @@ export interface ArtifactRequest<T> extends RetryOptions {
   context: string;
   /** Idioma de saída, enviado como `%{general_instructions}%` e `%{lang}%`. Padrão: "pt-BR". */
   language?: string;
-  /** Catálogo do app, procurado antes dos prompts do pacote. É onde ficam os prompts que não são do pacote. */
-  prompts?: PromptCatalog;
   /** Outros parâmetros do prompt (`%{nome}%`). Não substituem `context`, `general_instructions` nem `lang`. */
   params?: Record<string, string>;
   onProgress?: (partial: string) => void;
@@ -41,15 +47,15 @@ export interface ArtifactResult<T> {
 // Limite das APIs para o nome de uma tool.
 const MAX_TOOL_NAME_LENGTH = 64;
 
-const toolName = (promptRef: string) =>
+export const toolName = (promptRef: string) =>
   (promptRef.split(":").at(-1) ?? promptRef).replace(/[^a-zA-Z0-9_]/g, "_").slice(0, MAX_TOOL_NAME_LENGTH) ||
   "artefato";
 
 class GenerateArtifact<T> extends UseCase<ArtifactRequest<T>, ArtifactResult<T>> {
   async execute(request: ArtifactRequest<T>): Promise<ArtifactResult<T>> {
-    const { model, promptRef, prompts, maxRetries, retryDelayMs, onError, signal } = request;
+    const { model, promptRef, prompts, locale, maxRetries, retryDelayMs, onError, signal } = request;
     if (!model) throw new MissingModelError();
-    if (!prompts?.get(promptRef) && !v2Catalog.get(promptRef)) throw new PromptNotFoundError(promptRef);
+    requirePrompt(request, locale, prompts);
 
     let total: Usage | undefined;
     const onUsage = (usage: Usage) => {
@@ -76,10 +82,18 @@ class GenerateArtifact<T> extends UseCase<ArtifactRequest<T>, ArtifactResult<T>>
     onUsage: (usage: Usage) => void,
     feedback?: IncompleteResponseError,
   ): Promise<unknown> {
-    const { promptRef, name, description, schema, context, language, model, provider, prompts, params, onProgress } =
-      request;
-    return generateStructured({
-      artifact: { promptRef, name: name ?? toolName(promptRef), description: description ?? "", schema },
+    const { promptRef, prompt, name, description, schema, check, keyList } = request;
+    const { context, language, model, provider, prompts, params, onProgress, filters, texts, locale } = request;
+    return generatorFor(request.profile)({
+      artifact: {
+        promptRef,
+        prompt,
+        name: name ?? toolName(promptRef),
+        description: description ?? "",
+        schema,
+        check,
+        keyList,
+      },
       context,
       language: language ?? DEFAULT_LANGUAGE,
       model,
@@ -87,6 +101,9 @@ class GenerateArtifact<T> extends UseCase<ArtifactRequest<T>, ArtifactResult<T>>
       prompts,
       params,
       feedback,
+      filters,
+      texts,
+      locale,
       onUsage,
       signal: request.signal,
       // Sem callback, continua indefinido: é o que decide entre pedir ou não streaming.

@@ -11,7 +11,7 @@ import {
 import { DecisionSupportSchema, EpicPrioritySchema, ProjectSourceSchema } from "../domain/support.js";
 
 export const CURRENT_SCHEMA_VERSION = 3;
-export const SUPPORTED_SCHEMA_VERSIONS = [1, 2, 3] as const;
+export const SUPPORTED_SCHEMA_VERSIONS = [1, 2, 3, 4] as const;
 
 const AIStatus = z.enum(AI_STATUSES);
 
@@ -103,7 +103,7 @@ const EpicV3 = EpicV2.extend({
   ),
 });
 
-/** Formato de exportação v3 (atual): v2 mais app de origem, apoio à decisão, prioridades e andamento. */
+/** Formato de exportação v3: v2 mais app de origem, apoio à decisão, prioridades e andamento. */
 export const ExportV3Schema = ExportV2Schema.extend({
   schemaVersion: z.literal(3),
   source: ProjectSourceSchema.optional(),
@@ -112,3 +112,33 @@ export const ExportV3Schema = ExportV2Schema.extend({
 });
 
 export type ExportV3 = z.infer<typeof ExportV3Schema>;
+
+/**
+ * Valida com o schema e devolve o valor como veio: os `z.object` dos documentos descartariam em silêncio os
+ * campos que o app acrescentou.
+ */
+const keepingAllFields = <T extends z.ZodType>(schema: T) =>
+  z.unknown().superRefine((value, ctx) => {
+    for (const issue of schema.safeParse(value).error?.issues ?? []) ctx.addIssue({ ...issue });
+  }) as z.ZodType<z.infer<T>>;
+
+const ArtifactV4 = z.discriminatedUnion("kind", [
+  artifact("expandedPrompt", keepingAllFields(ExpandedPromptSchema)),
+  artifact("requirementDocument", keepingAllFields(RequirementDocumentSchema)),
+  artifact("projectPlan", keepingAllFields(ProjectPlanSchema)),
+  artifact("projectScope", keepingAllFields(ProjectScopeSchema)),
+  artifact("projectArchitecture", keepingAllFields(ProjectArchitectureSchema)),
+]);
+
+/** Resultados dos passos criados pelo app, pelo `kind`; o conteúdo é o JSON que o app quiser. */
+const Extras = z.record(z.string(), z.strictObject({ status: AIStatus, content: z.unknown().optional() }));
+
+/** Formato de exportação v4: v3 mais o que o app acrescenta, `extras` e campos a mais em documentos e BDD. */
+export const ExportV4Schema = ExportV3Schema.extend({
+  schemaVersion: z.literal(4),
+  project: ExportV3Schema.shape.project.extend({ extras: Extras.optional() }),
+  artifacts: z.array(ArtifactV4),
+  epics: z.array(EpicV3.extend({ bdd: keepingAllFields(BddSchema).optional(), extras: Extras.optional() })),
+});
+
+export type ExportV4 = z.infer<typeof ExportV4Schema>;

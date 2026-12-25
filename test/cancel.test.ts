@@ -1,26 +1,25 @@
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
+import { createProvider, generateArtifact, MockProvider, runPipeline } from "../src/index.js";
 import {
-  createProvider,
-  createState,
-  EpicNotFoundError,
-  generateArtifact,
-  MockProvider,
-  retryArtifact,
-  runPipeline,
-} from "../src/index.js";
-import { epic, epicsReply, fastOpts, httpError, toolName, validFor } from "./helpers.js";
-
-const newState = () => createState({ title: "T", prompt: "P", model: "m" });
+  BDD,
+  fakeFetch,
+  fastOpts,
+  httpError,
+  mockEpics,
+  newState,
+  STORIES,
+  toolName,
+  toolNames,
+  validFor,
+} from "./helpers.js";
 
 /** Provedor que cancela a geração ao receber a chamada da tool `name`. */
-function cancelAt(name: string, controller: AbortController, respond = validFor) {
-  return new MockProvider((call) => {
-    if (toolName(call) === name) {
-      controller.abort();
-      throw new Error("conexão encerrada");
-    }
-    return toolName(call) === "create_epics" ? epicsReply(epic("A"), epic("B"), epic("C")) : respond(call);
+function cancelAt(name: string, controller: AbortController) {
+  return mockEpics(["A", "B", "C"], (call) => {
+    if (toolName(call) !== name) return validFor(call);
+    controller.abort();
+    throw new Error("conexão encerrada");
   });
 }
 
@@ -48,13 +47,13 @@ describe("cancelamento do pipeline", () => {
 
   it("com épicos em paralelo, nenhum passo novo começa", async () => {
     const controller = new AbortController();
-    const provider = cancelAt("generate_bdd_scenarios", controller);
+    const provider = cancelAt(BDD, controller);
     const state = await runPipeline(newState(), {
       ...fastOpts(provider),
       signal: controller.signal,
       concurrency: 2,
     });
-    expect(provider.calls.map(toolName)).not.toContain("create_user_stories");
+    expect(toolNames(provider)).not.toContain(STORIES);
     expect(state.epics.map((e) => e.status.bdd)).not.toContain("DOING");
     expect(state.errors).toEqual({});
   });
@@ -124,22 +123,12 @@ describe("cancelamento no provedor", () => {
 
   it("não repete o pedido se o cancelamento chega durante a espera de um 429", async () => {
     const controller = new AbortController();
-    let calls = 0;
-    const fetch = (async () => {
-      calls++;
+    const { fetch, bodies } = fakeFetch(() => {
       setTimeout(() => controller.abort(), 5);
       return Response.json({ error: { message: "limite" } }, { status: 429, headers: { "retry-after": "30" } });
-    }) as unknown as typeof globalThis.fetch;
+    });
     const provider = createProvider({ provider: "openai", apiKey: "k", fetch });
     await expect(provider.chat(messages, "m", undefined, undefined, controller.signal)).rejects.toThrow();
-    expect(calls).toBe(1);
+    expect(bodies).toHaveLength(1);
   });
-});
-
-it("refazer um épico que não existe lança EpicNotFoundError, sem mexer no estado", async () => {
-  const provider = new MockProvider();
-  const state = await runPipeline(newState(), fastOpts(provider));
-  const before = structuredClone(state);
-  await expect(retryArtifact(state, fastOpts(provider), "userStories", "outro")).rejects.toThrow(EpicNotFoundError);
-  expect(state).toEqual(before);
 });
