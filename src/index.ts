@@ -20,6 +20,5 @@ export { DOCUMENT_KINDS, DOCUMENT_STEPS } from "./domain/generation/steps.js";
 export type { ContextMode } from "./domain/generation/steps.js";
 export { createState, retryArtifact, runPipeline } from "./usecases/generation/Pipeline.js";
 export type { AttemptError, CreateStateInput, PipelineOptions } from "./usecases/generation/Pipeline.js";
-export { describeToolResultProblem, isStructuredToolResultAcceptable, parsePartialJson } from "./json.js";
 export * from "./export/index.js";
 export { artifactToMarkdown, FIELD_LABELS } from "./markdown.js";

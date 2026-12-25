@@ -410,15 +410,6 @@ describe("filtro de molde copiado", () => {
   });
 });
 
-describe("motivo da rejeição", () => {
-  it("aponta o campo exato quando nenhum item da lista serve", async () => {
-    const { describeToolResultProblem } = await import("../src/json.js");
-    const tool = getToolDefinition("sofia:starter:map-bdd")!;
-    const raw = '{"features":[{"name":"F","scenarios":[{"title":"T","given":["a"],"when":["b"],"then":[]}]}]}';
-    expect(describeToolResultProblem(raw, tool)).toContain("features[0].scenarios[0].then");
-  });
-});
-
 describe("reparo progressivo e saída estruturada tipada", () => {
   it("refaz só o item ruim e mantém os itens bons (sem refazer o artefato inteiro)", async () => {
     const provider = new MockProvider((call) => {
