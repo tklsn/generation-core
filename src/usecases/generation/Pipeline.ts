@@ -9,7 +9,6 @@ import {
   stepKey,
 } from "../../domain/generation/steps.js";
 import type { PipelineState } from "../../domain/generation/types.js";
-import type { PromptCatalog } from "../../ports/generation/PromptCatalog.js";
 import type { Provider } from "../../ports/generation/Provider.js";
 import { invalidResponse, issuesOf } from "../../ports/generation/structured.js";
 import { requirePrompt } from "../../prompts/index.js";
@@ -33,8 +32,6 @@ export interface PipelineOptions extends RetryOptions, GenerationSettings {
    * Vai como está: quem chama escreve o enquadramento. Não é salvo no estado.
    */
   extraContext?: string;
-  /** Prompts do app, procurados antes dos do pacote (ex.: um catálogo guardado no servidor do app). */
-  prompts?: PromptCatalog;
   /**
    * "compact" é para modelos locais pequenos: gera cada artefato campo a campo, com os mesmos prompts.
    * Padrão: "default" (o artefato inteiro em uma chamada). Também aceita um gerador do app.

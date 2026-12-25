@@ -15,7 +15,6 @@ export interface Generation extends GenerationSettings {
   model: string;
   provider: Provider;
   onUsage: (usage: Usage) => void;
-  prompts?: PromptCatalog;
   params?: Record<string, string>;
   onProgress?: (partial: string) => void;
   signal?: AbortSignal;
@@ -30,6 +29,8 @@ export type Profile = "default" | "compact" | Generator;
 
 /** O que o app pode ajustar em toda geração, no pipeline ou avulsa. */
 export interface GenerationSettings {
+  /** Prompts do app, procurados antes dos do pacote (ex.: um catálogo guardado no servidor do app). */
+  prompts?: PromptCatalog;
   /** Somados ao detector de lixo do pacote, que vale sempre. */
   filters?: TextFilter[];
   /** Troca os textos que o pacote envia ao modelo além dos prompts. O que faltar fica em português. */

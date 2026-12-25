@@ -109,9 +109,7 @@ const isEpicField = (input: string): input is (typeof EPIC_FIELDS)[number] =>
 const isDocumentKind = (kind: string): kind is DocumentKind =>
   (DOCUMENT_KIND_VALUES as readonly string[]).includes(kind);
 
-const DOCUMENT_DEFINITIONS = DEFAULT_STEPS.filter((step) => isDocumentKind(step.kind));
-
-export const DOCUMENT_STEPS = DOCUMENT_DEFINITIONS.map((step) => ({
+export const DOCUMENT_STEPS = DEFAULT_STEPS.filter((step) => isDocumentKind(step.kind)).map((step) => ({
   kind: step.kind as DocumentKind,
   promptRef: step.promptRef,
   accumulated: inputsOf(step, "accumulated"),
@@ -120,8 +118,7 @@ export const DOCUMENT_STEPS = DOCUMENT_DEFINITIONS.map((step) => ({
 
 export const DOCUMENT_KINDS = DOCUMENT_STEPS.map((s) => s.kind);
 
-export const documentSchema = (kind: DocumentKind): z.ZodType =>
-  DOCUMENT_DEFINITIONS.find((step) => step.kind === kind)!.schema;
+export const documentSchema = (kind: DocumentKind): z.ZodType => OUTPUTS[DOCUMENT_PROMPTS[kind]].schema;
 
 /** Um passo ligado a um projeto (e a um épico, nos passos por épico). */
 export interface Step<D extends StepDefinition = StepDefinition> {

@@ -1,7 +1,6 @@
 import type { z } from "zod";
 import { type IncompleteResponseError, MissingModelError, type OutputIssue } from "../../domain/errors.js";
 import type { PromptTemplate, Usage } from "../../domain/generation/types.js";
-import type { PromptCatalog } from "../../ports/generation/PromptCatalog.js";
 import type { Provider } from "../../ports/generation/Provider.js";
 import { requirePrompt } from "../../prompts/index.js";
 import { UseCase } from "../UseCase.js";
@@ -32,8 +31,6 @@ export interface ArtifactRequest<T> extends RetryOptions, GenerationSettings {
   context: string;
   /** Idioma de saída, enviado como `%{general_instructions}%` e `%{lang}%`. Padrão: "pt-BR". */
   language?: string;
-  /** Catálogo do app, procurado antes dos prompts do pacote. É onde ficam os prompts que não são do pacote. */
-  prompts?: PromptCatalog;
   /** Outros parâmetros do prompt (`%{nome}%`). Não substituem `context`, `general_instructions` nem `lang`. */
   params?: Record<string, string>;
   onProgress?: (partial: string) => void;

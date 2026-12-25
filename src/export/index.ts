@@ -42,13 +42,10 @@ export function parseDocuments(texts: Partial<Record<DocumentKind, string | unde
 }
 
 /** Lê um documento guardado como texto JSON (0.1.x, export v1). Lança `InvalidExportError` se o formato não bate. */
-export function parseDocument<K extends DocumentKind>(
-  kind: K,
-  json: string,
-): NonNullable<PipelineState["documents"][K]> {
+export function parseDocument<K extends DocumentKind>(kind: K, json: string): NonNullable<Documents[K]> {
   const content = parseJson(json, `O documento "${kind}" não é um JSON válido.`);
   return validate(documentSchema(kind), content, `O documento "${kind}" não tem o formato esperado`) as NonNullable<
-    PipelineState["documents"][K]
+    Documents[K]
   >;
 }
 
@@ -279,7 +276,7 @@ export function importProject(json: unknown, opts: ImportOptions = {}): Pipeline
     provider: data.generation.provider,
     model: data.generation.model,
     usage: data.generation.usage,
-    documents: documents as PipelineState["documents"],
+    documents: documents as Documents,
     epics,
     support: data.support && (keep ? data.support : withNewIds(data.support)),
     source: data.source,
