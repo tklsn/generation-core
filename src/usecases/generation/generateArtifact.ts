@@ -37,8 +37,12 @@ export interface ArtifactResult<T> {
   usage?: Usage;
 }
 
+// Limite das APIs para o nome de uma tool.
+const MAX_TOOL_NAME_LENGTH = 64;
+
 const toolName = (promptRef: string) =>
-  (promptRef.split(":").at(-1) ?? promptRef).replace(/[^a-zA-Z0-9_]/g, "_").slice(0, 64) || "artefato";
+  (promptRef.split(":").at(-1) ?? promptRef).replace(/[^a-zA-Z0-9_]/g, "_").slice(0, MAX_TOOL_NAME_LENGTH) ||
+  "artefato";
 
 /**
  * Gera um artefato avulso, fora do pipeline: um prompt e um schema que o app define, com o mesmo tratamento dos

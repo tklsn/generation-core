@@ -11,7 +11,7 @@ const langInstruction = (language: string) => `Você deve retornar os resultados
 
 const MAX_CURRENT_LENGTH = 1200;
 
-export const fit = (text: string, max: number) => (text.length > max ? `${text.slice(0, max).trimEnd()}…` : text);
+export const truncate = (text: string, max: number) => (text.length > max ? `${text.slice(0, max).trimEnd()}…` : text);
 
 const correction = (error: IncompleteResponseError): ChatMessage[] => [
   { role: "assistant", content: error.snippet! },
@@ -64,11 +64,12 @@ export const generateFrom =
             role: "user",
             content:
               `${header}\n\nO trecho «${pathText(path)}» veio com problema: ${describeIssues(issues)}.\n` +
-              `Valor atual: ${fit(JSON.stringify(current) ?? "ausente", MAX_CURRENT_LENGTH)}\nRefaça somente esse trecho.`,
+              `Valor atual: ${truncate(JSON.stringify(current) ?? "ausente", MAX_CURRENT_LENGTH)}\nRefaça somente esse trecho.`,
           },
         ],
         model,
         z.object({ value: sub }),
+        // `onChunk` vazio só para usar stream: nele o timeout não conta a duração da resposta inteira.
         { name: "corrigir_trecho", onChunk: () => {}, onUsage },
       );
       return fixed.value;

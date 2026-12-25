@@ -6,7 +6,15 @@ import { extractJson } from "../../json.js";
 import type { Provider } from "../../ports/generation/Provider.js";
 import { structuredViaTool, type StructuredOptions } from "../../ports/generation/structured.js";
 import { stripNulls, toStrictSchema } from "../../schema.js";
-import { assertComplete, isRejectedRequest, isTransient, REMOVABLE, type RemovablePart } from "./openai/errors.js";
+import {
+  assertComplete,
+  isRejectedRequest,
+  isTransient,
+  REMOVABLE,
+  type RemovablePart,
+  requestedWaitMs,
+} from "./openai/errors.js";
+import { stopWhenIdle } from "./openai/idle.js";
 import { ensureUserTurn, withoutSystem, withSchemaInText } from "./openai/messages.js";
 import { stripThinking, visibleText } from "./openai/thinking.js";
 
@@ -34,7 +42,7 @@ export interface OpenAICompatibleOptions {
   /** Para testes ou ambientes sem `fetch` global. */
   fetch?: typeof fetch;
   retryDelayMs?: number;
-  /** Timeout por chamada, em ms. Padrão: `LLM_TIMEOUT_MS` (10 min). */
+  /** Timeout até a resposta começar e, em stream, entre um pedaço e outro, em ms. Padrão: `LLM_TIMEOUT_MS` (10 min). */
   timeoutMs?: number;
   /** Amostragem enviada em toda chamada (ex.: temperature baixa para modelos pequenos). Padrão: nenhuma. */
   sampling?: Sampling;
@@ -80,11 +88,11 @@ function reportUsage(usage: OpenAI.CompletionUsage | null | undefined, onUsage: 
 }
 
 /** O JSON da resposta; sem JSON, devolve o texto como veio e quem chama decide. */
-function structuredResult(text: string, strategy: Strategy): string {
+function structuredResult(text: string, strategy: Strategy, tool: FunctionDefinition): string {
   const json = extractJson(text);
   if (!json) return text;
   // No modo estrito todo campo é obrigatório, e o modelo preenche os opcionais com null.
-  return strategy === "strictSchema" ? JSON.stringify(stripNulls(JSON.parse(json))) : json;
+  return strategy === "strictSchema" ? JSON.stringify(stripNulls(JSON.parse(json), tool.parameters)) : json;
 }
 
 /**
@@ -151,7 +159,7 @@ export class OpenAICompatibleProvider implements Provider {
       try {
         const text = await this.ask(name, buildParams, { structured: true, onChunk, onUsage });
         memory.strategyIndex = i;
-        return structuredResult(text, strategy);
+        return structuredResult(text, strategy, tool);
       } catch (error) {
         if (!isRejectedRequest(error)) throw error;
         firstError ??= error;
@@ -255,7 +263,7 @@ export class OpenAICompatibleProvider implements Provider {
     };
   }
 
-  // O timeout do SDK cobre só até os headers (load JIT + prompt); depois o stream corre livre.
+  // O timeout do SDK cobre só até os headers (load JIT + prompt); depois vale o limite de `stopWhenIdle`.
   private async replyInStream(
     params: Params,
     onChunk: (accumulated: string) => void,
@@ -272,10 +280,14 @@ export class OpenAICompatibleProvider implements Provider {
         this.requestOptions,
       );
       const reply = { toolArguments: "", content: "", refusal: "", finishReason: undefined as Reply["finishReason"] };
-      for await (const chunk of stream) {
+      let firstCall: number | undefined;
+      for await (const chunk of stopWhenIdle(stream, this.requestOptions.timeout)) {
         reportUsage(chunk.usage, onUsage);
         const choice = chunk.choices[0];
-        const argumentsPiece = choice?.delta?.tool_calls?.[0]?.function?.arguments ?? "";
+        // Só a primeira tool call vale, como sem stream; juntar duas daria um JSON inválido.
+        const toolCalls = choice?.delta?.tool_calls ?? [];
+        firstCall ??= toolCalls[0]?.index;
+        const argumentsPiece = toolCalls.find((call) => call.index === firstCall)?.function?.arguments ?? "";
         const contentPiece = choice?.delta?.content ?? "";
         reply.finishReason = choice?.finish_reason ?? reply.finishReason;
         reply.refusal += choice?.delta?.refusal ?? "";
@@ -302,7 +314,7 @@ export class OpenAICompatibleProvider implements Provider {
       return await attempt();
     } catch (error) {
       if (!isTransient(error) || !canRetry()) throw error;
-      await new Promise((r) => setTimeout(r, this.retryDelayMs));
+      await new Promise((r) => setTimeout(r, Math.max(this.retryDelayMs, requestedWaitMs(error) ?? 0)));
       return attempt();
     }
   }

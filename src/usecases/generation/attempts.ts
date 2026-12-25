@@ -25,7 +25,7 @@ export interface RetryOptions {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** Erro de pedido (4xx) ou marcado pelo provedor como definitivo não muda se repetir. */
+/** Erro de pedido (4xx, exceto 408 e 429) ou marcado pelo provedor como definitivo não muda se repetir. */
 function isRetryable(error: unknown): boolean {
   const { status, retryable } = (error ?? {}) as { status?: unknown; retryable?: unknown };
   if (retryable === false) return false;

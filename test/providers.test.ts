@@ -1,4 +1,6 @@
+import OpenAI from "openai";
 import { describe, expect, it } from "vitest";
+import { requestedWaitMs } from "../src/adapters/generation/openai/errors.js";
 import {
   createProvider,
   getToolDefinition,
@@ -424,6 +426,66 @@ describe("recuperação de erros", () => {
       [undefined, 2048],
       [0.2, 2048],
     ]);
+  });
+
+  it("429: espera o tempo pedido pelo servidor antes de repetir", async () => {
+    const times: number[] = [];
+    const fetch = (async () => {
+      times.push(performance.now());
+      if (times.length > 1) return Response.json({ choices: [{ message: { content: "oi" } }] });
+      return Response.json({ error: { message: "limite" } }, { status: 429, headers: { "retry-after-ms": "40" } });
+    }) as typeof globalThis.fetch;
+    const provider = createProvider({ provider: "openai", apiKey: "k", fetch, retryDelayMs: 0 });
+    expect(await provider.chat(MESSAGES, "m")).toBe("oi");
+    expect(times[1]! - times[0]!).toBeGreaterThanOrEqual(38);
+  });
+
+  it.each([
+    [{ "retry-after": "2" }, 2000],
+    [{ "retry-after-ms": "250", "retry-after": "1" }, 250],
+    [{ "retry-after": "86400" }, undefined],
+    [{ "retry-after": "logo" }, undefined],
+    [{}, undefined],
+  ])("espera pedida por %j: %s ms", (headers, expected) => {
+    const error = new OpenAI.APIError(429, undefined, "limite", new Headers(headers as Record<string, string>));
+    expect(requestedWaitMs(error)).toBe(expected);
+  });
+
+  it("espera pedida como data", () => {
+    const date = new Date(Date.now() + 10_000).toUTCString();
+    const wait = requestedWaitMs(new OpenAI.APIError(429, undefined, "limite", new Headers({ "retry-after": date })));
+    expect(wait).toBeGreaterThan(8000);
+    expect(wait).toBeLessThanOrEqual(10_000);
+  });
+
+  it("stream que para no meio vira timeout, sem repetir nem passar por resposta completa", async () => {
+    let calls = 0;
+    const fetch = (async (_input: unknown, init?: RequestInit) => {
+      calls++;
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"content":"parte"}}]}\n\n'));
+          init?.signal?.addEventListener("abort", () => controller.error(init.signal!.reason));
+        },
+      });
+      return new Response(body, { headers: { "content-type": "text/event-stream" } });
+    }) as typeof globalThis.fetch;
+    const provider = new OpenAICompatibleProvider({
+      baseURL: "http://localhost/v1/",
+      apiKey: "k",
+      structuredMode: "tools",
+      timeoutMs: 30,
+      retryDelayMs: 0,
+      fetch,
+    });
+    const partials: string[] = [];
+    await expect(provider.chat(MESSAGES, "m", (p) => partials.push(p))).rejects.toMatchObject({
+      name: "Error",
+      message: "O modelo parou de responder no meio do stream.",
+      retryable: false,
+    });
+    expect(partials).toEqual(["parte"]);
+    expect(calls).toBe(1);
   });
 
   it("timeout não é repetido e avisa o pipeline para não repetir", async () => {

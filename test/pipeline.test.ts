@@ -448,8 +448,14 @@ describe("resposta com molde copiado", () => {
 describe("filtro de molde copiado", () => {
   it("só rejeita o texto inteiro entre colchetes, não texto que começa com um prefixo entre colchetes", async () => {
     const { findJunk } = await import("../src/json.js");
-    expect(findJunk(["<condição>", "[Descrição]"])).toBeTruthy();
-    expect(findJunk(["[Fase 1] Modelar o banco (inicial)", "(Fase 2) Criar telas (MVP)"])).toBeNull();
+    expect(findJunk(["<condição>", "[Descrição]"])).toHaveLength(2);
+    expect(findJunk(["[Fase 1] Modelar o banco (inicial)", "(Fase 2) Criar telas (MVP)"])).toEqual([]);
+  });
+
+  it("aceita JSON e siglas entre colchetes, mas não molde em maiúsculas", async () => {
+    const { findJunk } = await import("../src/json.js");
+    expect(findJunk(["JSON", "[LGPD]", "[API]"])).toEqual([]);
+    expect(findJunk(["[NOME]", "benefício", "<descrição>"])).toHaveLength(3);
   });
 });
 
