@@ -1,7 +1,7 @@
 import * as z from "zod";
 import { PROMPTS_VERSION } from "../prompts/index.js";
-import { DOCUMENT_KINDS, documentSchema } from "../domain/generation/steps.js";
-import type { DocumentKind, Documents, Epic, PipelineState } from "../domain/generation/types.js";
+import { DOCUMENT_KINDS, documentSchema, type StepDefinition } from "../domain/generation/steps.js";
+import type { DocumentKind, Documents, Epic, ExtraArtifact, PipelineState } from "../domain/generation/types.js";
 import { type Bdd, BddSchema } from "../domain/generation/schemas.js";
 import { DecisionSupportSchema, type DecisionSupport, type ProjectApp } from "../domain/support.js";
 import {
@@ -11,6 +11,8 @@ import {
   ExportV2Schema,
   type ExportV3,
   ExportV3Schema,
+  type ExportV4,
+  ExportV4Schema,
   SUPPORTED_SCHEMA_VERSIONS,
 } from "./schema.js";
 
@@ -70,12 +72,44 @@ export class InvalidExportError extends Error {
   }
 }
 
+/** O que os formatos v3 e v4 têm a gravar; o v3 é o caso sem nada do app. */
+type ExportContent = Omit<ExportV4, "schemaVersion">;
+
+function copyExtras(extras: Record<string, ExtraArtifact> = {}): Record<string, ExtraArtifact> | undefined {
+  const entries = Object.entries(extras);
+  if (entries.length === 0) return undefined;
+  return Object.fromEntries(entries.map(([kind, { status, content }]) => [kind, { status, content }]));
+}
+
+function hasKeysMissingFrom(value: unknown, parsed: unknown): boolean {
+  if (typeof value !== "object" || value === null) return false;
+  const kept = parsed as Record<string, unknown>;
+  return Object.entries(value).some(
+    ([key, child]) => child !== undefined && (!Object.hasOwn(kept, key) || hasKeysMissingFrom(child, kept[key])),
+  );
+}
+
+/** Conteúdo que nem bate com o schema não conta: não são campos a mais, é documento fora do formato. */
+function hasFieldsBeyond(schema: z.ZodType, content: unknown): boolean {
+  const parsed = schema.safeParse(content);
+  return parsed.success && hasKeysMissingFrom(content, parsed.data);
+}
+
+function needsV4({ project, artifacts, epics }: ExportContent): boolean {
+  return (
+    project.extras !== undefined ||
+    artifacts.some((a) => hasFieldsBeyond(documentSchema(a.kind), a.content)) ||
+    epics.some((e) => e.extras !== undefined || hasFieldsBeyond(BddSchema, e.bdd))
+  );
+}
+
 /**
  * Gera o JSON de exportação. Os campos são copiados um a um (nunca `...state`),
  * então nada fora do schema, como chaves de API, vai para o arquivo.
  * `app` é quem exporta; fica em `source`, para quem importa saber de onde o projeto veio.
+ * Só sai v4 quando há algo do app que o v3 não guarda, para os outros apps continuarem lendo o arquivo.
  */
-export function exportProject(state: PipelineState, app?: ProjectApp): ExportV3 {
+export function exportProject(state: PipelineState, app?: ProjectApp): ExportV3 | ExportV4 {
   const hasContent = (kind: string) => state.documents[kind as DocumentKind] !== undefined;
 
   const artifacts = DOCUMENT_KINDS.filter(hasContent).map(
@@ -84,13 +118,14 @@ export function exportProject(state: PipelineState, app?: ProjectApp): ExportV3 
         kind,
         content: state.documents[kind],
         status: state.status[kind] ?? "SUCCESS",
-      }) as ExportV3["artifacts"][number],
+      }) as ExportContent["artifacts"][number],
   );
   // O status de um documento com conteúdo já vai no artefato; aqui fica só o dos demais.
   const status = Object.fromEntries(Object.entries(state.status).filter(([kind, value]) => value && !hasContent(kind)));
 
-  return {
-    schemaVersion: CURRENT_SCHEMA_VERSION,
+  const projectExtras = copyExtras(state.extras);
+
+  const content: ExportContent = {
     exportedAt: new Date().toISOString(),
     source: app && { app, projectId: state.id },
     project: {
@@ -99,6 +134,7 @@ export function exportProject(state: PipelineState, app?: ProjectApp): ExportV3 
       prompt: state.prompt,
       language: state.language,
       createdAt: state.createdAt,
+      ...(projectExtras && { extras: projectExtras }),
     },
     generation: {
       provider: state.provider,
@@ -108,32 +144,39 @@ export function exportProject(state: PipelineState, app?: ProjectApp): ExportV3 
     },
     status,
     artifacts,
-    epics: state.epics.map((e) => ({
-      id: e.id,
-      name: e.name,
-      description: e.description,
-      features: [...e.features],
-      bdd: e.bdd,
-      status: { ...e.status },
-      priorities: e.priorities && structuredClone(e.priorities),
-      userStories: e.userStories.map((s) => ({
-        id: s.id,
-        title: s.title,
-        description: s.description,
-        acceptanceCriteria: s.acceptanceCriteria,
-        subtasks: s.subtasks ? [...s.subtasks] : undefined,
-        priority: s.priority,
-        progress: s.progress,
-      })),
-    })),
+    epics: state.epics.map((e) => {
+      const extras = copyExtras(e.extras);
+      return {
+        id: e.id,
+        name: e.name,
+        description: e.description,
+        features: [...e.features],
+        bdd: e.bdd,
+        status: { ...e.status },
+        priorities: e.priorities && structuredClone(e.priorities),
+        userStories: e.userStories.map((s) => ({
+          id: s.id,
+          title: s.title,
+          description: s.description,
+          acceptanceCriteria: s.acceptanceCriteria,
+          subtasks: s.subtasks ? [...s.subtasks] : undefined,
+          priority: s.priority,
+          progress: s.progress,
+        })),
+        ...(extras && { extras }),
+      };
+    }),
     // O schema é strict: um campo fora do formato para aqui, não no arquivo.
     support: state.support && DecisionSupportSchema.parse(state.support),
   };
+  return { schemaVersion: needsV4(content) ? 4 : CURRENT_SCHEMA_VERSION, ...content };
 }
 
 export interface ImportOptions {
   /** Mantém os ids do arquivo. Padrão (D3): gera ids novos e guarda o antigo em `originalId`. */
   preserveIds?: boolean;
+  /** Passos do app: confere com o `schema` de cada um o conteúdo dos extras, dos documentos e do BDD. */
+  workflow?: { steps: readonly StepDefinition[] };
 }
 
 function parseExport<T extends z.ZodType>(schema: T, json: unknown): z.infer<T> {
@@ -175,19 +218,38 @@ function withNewIds(support: DecisionSupport): DecisionSupport {
 const stripUndefined = <T extends object>(o: T): T =>
   Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T;
 
-function readExport(json: unknown): ExportV3 {
+function readExport(json: unknown): ExportContent {
   if (typeof json !== "object" || json === null || !("schemaVersion" in json)) {
     throw new InvalidExportError("Arquivo de exportação inválido: falta o campo `schemaVersion`.");
   }
   switch (json.schemaVersion) {
     case 1:
-      return { ...upgradeV1(json), schemaVersion: 3 };
+      return upgradeV1(json);
     case 2:
-      return { ...parseExport(ExportV2Schema, json), schemaVersion: 3 };
+      return parseExport(ExportV2Schema, json);
     case 3:
       return parseExport(ExportV3Schema, json);
+    case 4:
+      return parseExport(ExportV4Schema, json);
     default:
       throw new UnsupportedSchemaVersionError(json.schemaVersion);
+  }
+}
+
+/** Passo que o workflow não conhece não é conferido: o conteúdo é de outro app e fica como veio. */
+function validateWithSteps({ documents, extras, epics }: PipelineState, steps: readonly StepDefinition[]): void {
+  const check = (scope: StepDefinition["scope"], kind: string, content: unknown, place = "") => {
+    const step = steps.find((s) => s.scope === scope && s.kind === kind);
+    if (step && content !== undefined) {
+      validate(step.schema, content, `O passo "${kind}"${place} não tem o formato esperado`);
+    }
+  };
+  for (const [kind, content] of Object.entries(documents)) check("project", kind, content);
+  for (const [kind, extra] of Object.entries(extras ?? {})) check("project", kind, extra.content);
+  for (const epic of epics) {
+    const place = ` no épico "${epic.name}"`;
+    check("epic", "bdd", epic.bdd, place);
+    for (const [kind, extra] of Object.entries(epic.extras ?? {})) check("epic", kind, extra.content, place);
   }
 }
 
@@ -215,7 +277,7 @@ export function importProject(json: unknown, opts: ImportOptions = {}): Pipeline
     }),
   );
 
-  return stripUndefined({
+  const state: PipelineState = stripUndefined({
     ...withId(data.project),
     provider: data.generation.provider,
     model: data.generation.model,
@@ -227,4 +289,6 @@ export function importProject(json: unknown, opts: ImportOptions = {}): Pipeline
     status,
     errors: {},
   });
+  if (opts.workflow) validateWithSteps(state, opts.workflow.steps);
+  return state;
 }
