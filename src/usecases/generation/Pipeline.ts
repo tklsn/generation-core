@@ -1,22 +1,21 @@
 import { type IncompleteResponseError, MissingModelError } from "../../domain/errors.js";
 import { transition, type StepEvent } from "../../domain/generation/machine.js";
-import { type ContextMode, DOCUMENT_KINDS, listSteps, type Step, stepKey } from "../../domain/generation/steps.js";
+import {
+  type ContextMode,
+  DOCUMENT_KINDS,
+  joinContext,
+  listSteps,
+  type Step,
+  stepKey,
+} from "../../domain/generation/steps.js";
 import type { ArtifactKind, DocumentKind, PipelineState } from "../../domain/generation/types.js";
 import type { PromptCatalog } from "../../ports/generation/PromptCatalog.js";
 import type { Provider } from "../../ports/generation/Provider.js";
-import {
-  addUsage,
-  DEFAULT_MAX_RETRIES,
-  DEFAULT_RETRY_DELAY_MS,
-  feedbackOf,
-  isRetryable,
-  safely,
-  sleep,
-} from "./attempts.js";
+import { addUsage, attemptUntilDone, type RetryOptions, safely } from "./attempts.js";
 import { generateByField } from "./generators/compact.js";
 import { generateStructured } from "./generators/structured.js";
 
-export interface PipelineOptions {
+export interface PipelineOptions extends RetryOptions {
   provider: Provider;
   /** Modelo a usar; se omitido, usa `state.model`. */
   model?: string;
@@ -34,10 +33,6 @@ export interface PipelineOptions {
    * Padrão: "default" (o artefato inteiro em uma chamada).
    */
   profile?: "default" | "compact";
-  /** Retentativas por artefato, além da primeira tentativa. Padrão: 2. */
-  maxRetries?: number;
-  /** Espera entre tentativas = retryDelayMs × nº da tentativa. Padrão: 1500. */
-  retryDelayMs?: number;
   /**
    * Quantos passos de épico (BDD e histórias) rodam ao mesmo tempo. Padrão: 1. Os documentos e a lista de
    * épicos são sempre em série, porque cada um usa o anterior. Servidor local costuma atender um pedido por vez.
@@ -47,18 +42,6 @@ export interface PipelineOptions {
   onProgress?: (kind: ArtifactKind, partial: string, epicId?: string) => void;
   /** Chamado a cada mudança do estado (status, artefato novo). Use para persistir. */
   onChange?: (state: PipelineState) => void;
-  /** Chamado a cada tentativa que falha (inclusive as que serão repetidas), com o erro original e a stack. */
-  onError?: (info: AttemptError) => void;
-}
-
-export interface AttemptError {
-  /** Chave em `state.errors` (ex.: "requirementDocument", "bdd:<epicId>"). */
-  key: string;
-  /** Tentativa que falhou, a partir de 1. */
-  attempt: number;
-  attempts: number;
-  willRetry: boolean;
-  error: unknown;
 }
 
 export interface CreateStateInput {
@@ -75,7 +58,7 @@ export function createState(input: CreateStateInput): PipelineState {
     id: input.id ?? crypto.randomUUID(),
     title: input.title,
     prompt: input.prompt,
-    language: input.language ?? "pt-BR",
+    language: input.language ?? DEFAULT_LANGUAGE,
     createdAt: new Date().toISOString(),
     provider: input.provider,
     model: input.model,
@@ -85,6 +68,8 @@ export function createState(input: CreateStateInput): PipelineState {
     errors: {},
   };
 }
+
+export const DEFAULT_LANGUAGE = "pt-BR";
 
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -186,58 +171,52 @@ class Pipeline {
     return this.run(state);
   }
 
-  /** Um passo com até `maxRetries` retentativas. `onChange` fica fora do `try`: falha ao salvar não refaz a geração. */
+  /** Um passo, com retentativas. `onChange` nunca roda dentro da tentativa: falha ao salvar não refaz a geração. */
   private async execute(state: PipelineState, step: Step, model: string): Promise<boolean> {
-    const maxRetries = this.options.maxRetries ?? DEFAULT_MAX_RETRIES;
-    const retryDelayMs = this.options.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS;
+    const { maxRetries, retryDelayMs, onError, onChange } = this.options;
     const key = stepKey(step);
     const send = (event: StepEvent) => {
       step.statuses[step.kind] = transition(step.statuses[step.kind], event);
-      this.options.onChange?.(state);
+      onChange?.(state);
     };
 
-    let feedback: IncompleteResponseError | undefined;
-    for (let attempt = 0; ; attempt++) {
-      if (attempt > 0) await sleep(retryDelayMs * attempt);
-      send("START");
-      try {
-        step.save(await this.generate(state, step, model, feedback));
-      } catch (error) {
-        feedback = feedbackOf(error);
+    const { ok } = await attemptUntilDone({
+      key,
+      logContext: { projectId: state.id },
+      maxRetries,
+      retryDelayMs,
+      beforeEach: () => send("START"),
+      run: async (feedback) => step.save(await this.generate(state, step, model, feedback)),
+      onFailure: (error) => {
         state.errors[key] = messageOf(error);
-        const willRetry = attempt < maxRetries && isRetryable(error);
-        safely("onError", { projectId: state.id }, () =>
-          this.options.onError?.({ key, attempt: attempt + 1, attempts: maxRetries + 1, willRetry, error }),
-        );
-        if (willRetry) continue;
-        send("FAIL");
-        return false;
-      }
-      delete state.errors[key];
-      send("SUCCEED");
-      return true;
-    }
+      },
+      onError,
+    });
+
+    if (ok) delete state.errors[key];
+    send(ok ? "SUCCEED" : "FAIL");
+    return ok;
   }
 
   private generate(state: PipelineState, step: Step, model: string, feedback?: IncompleteResponseError) {
-    const compact = this.options.profile === "compact";
+    const { profile, extraContext, provider, prompts, onProgress } = this.options;
+    const compact = profile === "compact";
     const generate = compact ? generateByField : generateStructured;
     // Todos os artefatos anteriores juntos enchem o contexto de um modelo local.
     const contextMode = this.options.contextMode ?? (compact ? "previous" : "accumulated");
-    const extra = this.options.extraContext?.trim();
     return generate({
-      state,
-      step: extra ? { ...step, context: (mode) => [step.context(mode), extra].filter(Boolean).join("\n\n") } : step,
+      artifact: step,
+      context: joinContext([step.context(contextMode), extraContext?.trim()]),
+      language: state.language,
       model,
       feedback,
-      provider: this.options.provider,
-      contextMode,
-      prompts: this.options.prompts,
+      provider,
+      prompts,
       onUsage: (usage) => {
         state.usage = addUsage(state.usage, usage);
       },
       onProgress: (partial) =>
-        safely("onProgress", { projectId: state.id }, () => this.options.onProgress?.(step.kind, partial, step.epicId)),
+        safely("onProgress", { projectId: state.id }, () => onProgress?.(step.kind, partial, step.epicId)),
     });
   }
 }

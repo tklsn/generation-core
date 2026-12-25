@@ -1,6 +1,5 @@
 import { z } from "zod";
 import { IncompleteResponseError, ResponseTruncatedError } from "../../../domain/errors.js";
-import type { ArtifactKind } from "../../../domain/generation/types.js";
 import { chatStructured } from "../../../ports/generation/structured.js";
 import { draftOf, fit, generateFrom } from "./structured.js";
 import type { Generation } from "./types.js";
@@ -14,7 +13,10 @@ const USE_ALL_MATERIAL =
 const SHORTER = "Sua resposta anterior passou do limite de tamanho. Responda com menos itens e textos mais curtos.";
 
 /** Listas que alimentam o resto do projeto: o que faltar nelas não chega ao BDD nem às histórias. */
-const KEY_LISTS: Partial<Record<ArtifactKind, string>> = { expandedPrompt: "features", epics: "epics" };
+const KEY_LISTS: Record<string, string> = {
+  "sofia:starter:expand-prompt": "features",
+  "sofia:starter:epic-map": "epics",
+};
 
 type NamedItem = { name: string };
 
@@ -27,8 +29,8 @@ const isBadResponse = (error: unknown) =>
   error instanceof IncompleteResponseError || error instanceof ResponseTruncatedError;
 
 /** Uma chamada por campo de topo. Campo que não vier fica ausente, e `repair` o pede de novo. */
-async function draftByField(header: string, { step, model, provider, onUsage, onProgress }: Generation) {
-  const { shape } = step.schema as z.ZodObject<Record<string, z.ZodType>>;
+async function draftByField(header: string, { artifact, model, provider, onUsage, onProgress }: Generation) {
+  const { shape } = artifact.schema as z.ZodObject<Record<string, z.ZodType>>;
   const draft: Record<string, unknown> = {};
 
   const ask = async (field: string, request: string): Promise<unknown> => {
@@ -40,7 +42,7 @@ async function draftByField(header: string, { step, model, provider, onUsage, on
       ],
       model,
       z.object({ [field]: shape[field]! }),
-      { name: step.name, description: step.description, onChunk: onProgress, onUsage },
+      { name: artifact.name, description: artifact.description, onChunk: onProgress, onUsage },
     ).catch(draftOf);
     return (answer as Record<string, unknown>)[field];
   };
@@ -78,7 +80,8 @@ async function draftByField(header: string, { step, model, provider, onUsage, on
   for (const field of Object.keys(shape)) {
     const value = await fill(field);
     if (value === undefined) continue;
-    draft[field] = field === KEY_LISTS[step.kind] && isNamedList(value) ? await addMissing(field, value) : value;
+    draft[field] =
+      field === KEY_LISTS[artifact.promptRef] && isNamedList(value) ? await addMissing(field, value) : value;
   }
   return draft;
 }

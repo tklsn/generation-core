@@ -9,13 +9,7 @@
   "overrides": [
     {
       // A chave `then` aqui é a do BDD (Dado/Quando/Então); não é um thenable.
-      "files": [
-        "src/prompts/**",
-        "src/domain/generation/schemas.ts",
-        "src/usecases/generation/generators/compact/epics.ts",
-        "src/markdown.ts",
-        "test/markdown.test.ts"
-      ],
+      "files": ["src/prompts/**", "src/domain/generation/schemas.ts", "src/markdown.ts", "test/markdown.test.ts"],
       "rules": { "unicorn/no-thenable": "off" }
     }
   ]

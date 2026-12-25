@@ -40,6 +40,12 @@ function parseJson(text: string, message: string): unknown {
   }
 }
 
+function validate<T extends z.ZodType>(schema: T, value: unknown, message: string): z.infer<T> {
+  const parsed = schema.safeParse(value);
+  if (!parsed.success) throw new InvalidExportError(`${message}:\n${z.prettifyError(parsed.error)}`);
+  return parsed.data;
+}
+
 export function parseDocuments(texts: Partial<Record<DocumentKind, string | undefined>>): Documents {
   const documents: Record<string, unknown> = {};
   for (const kind of DOCUMENT_KINDS) {
@@ -57,10 +63,10 @@ export function parseDocument<K extends DocumentKind>(
   kind: K,
   json: string,
 ): NonNullable<PipelineState["documents"][K]> {
-  const parsed = SCHEMA_OF[kind].safeParse(parseJson(json, `O documento "${kind}" não é um JSON válido.`));
-  if (!parsed.success)
-    throw new InvalidExportError(`O documento "${kind}" não tem o formato esperado:\n${z.prettifyError(parsed.error)}`);
-  return parsed.data as NonNullable<PipelineState["documents"][K]>;
+  const content = parseJson(json, `O documento "${kind}" não é um JSON válido.`);
+  return validate(SCHEMA_OF[kind], content, `O documento "${kind}" não tem o formato esperado`) as NonNullable<
+    PipelineState["documents"][K]
+  >;
 }
 
 export class UnsupportedSchemaVersionError extends Error {
@@ -86,17 +92,18 @@ export class InvalidExportError extends Error {
  * `app` é quem exporta; fica em `source`, para quem importa saber de onde o projeto veio.
  */
 export function exportProject(state: PipelineState, app?: ProjectApp): ExportV3 {
-  const artifacts = DOCUMENT_KINDS.flatMap((kind) => {
-    const content = state.documents[kind];
-    return content === undefined
-      ? []
-      : [{ kind, content, status: state.status[kind] ?? "SUCCESS" } as ExportV3["artifacts"][number]];
-  });
+  const hasContent = (kind: string) => state.documents[kind as DocumentKind] !== undefined;
 
-  const status: Record<string, ExportV3["artifacts"][number]["status"]> = {};
-  for (const [k, v] of Object.entries(state.status)) {
-    if (v && (k === "epics" || state.documents[k as DocumentKind] === undefined)) status[k] = v;
-  }
+  const artifacts = DOCUMENT_KINDS.filter(hasContent).map(
+    (kind) =>
+      ({
+        kind,
+        content: state.documents[kind],
+        status: state.status[kind] ?? "SUCCESS",
+      }) as ExportV3["artifacts"][number],
+  );
+  // O status de um documento com conteúdo já vai no artefato; aqui fica só o dos demais.
+  const status = Object.fromEntries(Object.entries(state.status).filter(([kind, value]) => value && !hasContent(kind)));
 
   return {
     schemaVersion: CURRENT_SCHEMA_VERSION,
@@ -146,11 +153,7 @@ export interface ImportOptions {
 }
 
 function parseExport<T extends z.ZodType>(schema: T, json: unknown): z.infer<T> {
-  const parsed = schema.safeParse(json);
-  if (!parsed.success) {
-    throw new InvalidExportError(`Arquivo de exportação inválido:\n${z.prettifyError(parsed.error)}`);
-  }
-  return parsed.data;
+  return validate(schema, json, "Arquivo de exportação inválido");
 }
 
 /** v1 guardava documentos e BDD como string JSON; vira objeto tipado (ou erro claro se não bater). */
@@ -170,12 +173,18 @@ function parseBdd(json: string): Bdd {
   return parseExport(BddSchema, parseJson(json, "O BDD de um épico não é um JSON válido."));
 }
 
+const SUPPORT_ID_KEYS = new Set(["id", "optionId", "criterionId", "chosenOptionId", "decisionId"]);
+
+/** Troca os ids do apoio à decisão; o mesmo id antigo vira sempre o mesmo novo, o que mantém as referências. */
 function withNewIds(support: DecisionSupport): DecisionSupport {
-  const ids = new Map<string, string>();
-  const rename = (id: string) => ids.get(id) ?? ids.set(id, crypto.randomUUID()).get(id)!;
-  const ID_KEYS = new Set(["id", "optionId", "criterionId", "chosenOptionId", "decisionId"]);
+  const newIds = new Map<string, string>();
+  const newIdFor = (oldId: string) => {
+    const newId = newIds.get(oldId) ?? crypto.randomUUID();
+    newIds.set(oldId, newId);
+    return newId;
+  };
   return JSON.parse(JSON.stringify(support), (key, value) =>
-    ID_KEYS.has(key) && typeof value === "string" ? rename(value) : value,
+    SUPPORT_ID_KEYS.has(key) && typeof value === "string" ? newIdFor(value) : value,
   ) as DecisionSupport;
 }
 

@@ -294,7 +294,7 @@ Para saber o gasto de uma execução, subtraia o total anterior.
 
 **Novo provedor.** Implemente `Provider` (`chat` e `chatWithTool` bastam; `chatWithStructuredOutput` é opcional). Chame `onUsage` quando souber os tokens. Se for compatível com Chat Completions, normalmente basta uma entrada em `CONFIG` e `PROVIDER_URLS` em `providers.ts`.
 
-**Novo perfil de geração.** Escreva um `Generator` (`({ state, step, model, provider, ... }) => Promise<unknown>`) em `usecases/generation/generators/` e escolha-o em `Pipeline.generate`. O retorno ainda precisa passar por `validate`.
+**Novo perfil de geração.** Escreva um `Generator` (`({ artifact, context, language, model, provider, ... }) => Promise<unknown>`) em `usecases/generation/generators/` e escolha-o em `Pipeline.generate`. O retorno ainda precisa passar por `validate`.
 
 **Novo artefato.** Adicione o schema em `schemas.ts`, o prompt em `prompts/`, e o passo em `steps.ts`; o pipeline, o export e o status já tratam o resto.
 

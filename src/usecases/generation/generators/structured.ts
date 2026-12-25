@@ -18,15 +18,10 @@ const correction = (error: IncompleteResponseError): ChatMessage[] => [
   { role: "user", content: `Sua resposta foi rejeitada: ${error.reason}. Refaça corrigindo isso.` },
 ];
 
-function promptOf({ state, step, contextMode = "accumulated", prompts, params }: Generation): string {
+function promptOf({ artifact, context, language, prompts, params }: Generation): string {
   return getPrompt(
-    step.promptRef,
-    {
-      ...params,
-      context: step.context(contextMode),
-      general_instructions: langInstruction(state.language),
-      lang: state.language,
-    },
+    artifact.promptRef,
+    { ...params, context, general_instructions: langInstruction(language), lang: language },
     undefined,
     prompts,
   );
@@ -39,16 +34,16 @@ export function draftOf(error: unknown): unknown {
 }
 
 /** O artefato inteiro em uma chamada. */
-function draftWhole(header: string, { step, model, provider, onUsage, onProgress, feedback }: Generation) {
+function draftWhole(header: string, { artifact, model, provider, onUsage, onProgress, feedback }: Generation) {
   const messages: ChatMessage[] = [
     { role: "system", content: header },
     { role: "user", content: "Execute a tarefa descrita acima." },
   ];
   if (feedback) messages.push(...correction(feedback));
 
-  return chatStructured(provider, messages, model, step.schema, {
-    name: step.name,
-    description: step.description,
+  return chatStructured(provider, messages, model, artifact.schema, {
+    name: artifact.name,
+    description: artifact.description,
     onChunk: onProgress,
     onUsage,
   }).catch(draftOf);
@@ -58,9 +53,9 @@ function draftWhole(header: string, { step, model, provider, onUsage, onProgress
 export const generateFrom =
   (createDraft: (header: string, generation: Generation) => Promise<unknown>): Generator =>
   async (generation) => {
-    const { step, model, provider, onUsage } = generation;
+    const { artifact, model, provider, onUsage } = generation;
     const header = promptOf(generation);
-    return repair(step.schema, await createDraft(header, generation), async (sub, path, current, issues) => {
+    return repair(artifact.schema, await createDraft(header, generation), async (sub, path, current, issues) => {
       const fixed = await chatStructured(
         provider,
         [

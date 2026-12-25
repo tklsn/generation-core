@@ -1,23 +1,14 @@
 import type { z } from "zod";
-import { type IncompleteResponseError, MissingModelError, PromptNotFoundError } from "../../domain/errors.js";
-import type { Step } from "../../domain/generation/steps.js";
-import type { ArtifactKind, Usage } from "../../domain/generation/types.js";
+import { MissingModelError, PromptNotFoundError } from "../../domain/errors.js";
+import type { Usage } from "../../domain/generation/types.js";
 import type { PromptCatalog } from "../../ports/generation/PromptCatalog.js";
 import type { Provider } from "../../ports/generation/Provider.js";
 import { v1Catalog } from "../../prompts/index.js";
-import {
-  addUsage,
-  DEFAULT_MAX_RETRIES,
-  DEFAULT_RETRY_DELAY_MS,
-  feedbackOf,
-  isRetryable,
-  safely,
-  sleep,
-} from "./attempts.js";
+import { addUsage, attemptUntilDone, type RetryOptions } from "./attempts.js";
 import { generateStructured } from "./generators/structured.js";
-import { type AttemptError, createState } from "./Pipeline.js";
+import { DEFAULT_LANGUAGE } from "./Pipeline.js";
 
-export interface ArtifactRequest<T> {
+export interface ArtifactRequest<T> extends RetryOptions {
   provider: Provider;
   model: string;
   /** Chave do prompt, procurada em `prompts` e depois nos v1 do pacote (ex.: "meu-app:decisao:premissas"). */
@@ -35,15 +26,9 @@ export interface ArtifactRequest<T> {
   prompts?: PromptCatalog;
   /** Outros parâmetros do prompt (`%{nome}%`). Não substituem `context`, `general_instructions` nem `lang`. */
   params?: Record<string, string>;
-  /** Retentativas além da primeira tentativa. Padrão: 2, como no pipeline. */
-  maxRetries?: number;
-  /** Espera entre tentativas = retryDelayMs × nº da tentativa. Padrão: 1500. */
-  retryDelayMs?: number;
   onProgress?: (partial: string) => void;
   /** Tokens de cada requisição, inclusive das retentativas e dos reparos. */
   onUsage?: (usage: Usage) => void;
-  /** Cada tentativa que falha; `key` é o `promptRef`. */
-  onError?: (info: AttemptError) => void;
 }
 
 export interface ArtifactResult<T> {
@@ -66,17 +51,11 @@ export async function generateArtifact<T>(request: ArtifactRequest<T>): Promise<
   if (!request.model) throw new MissingModelError();
   if (!prompts?.get(promptRef) && !v1Catalog.get(promptRef)) throw new PromptNotFoundError(promptRef);
 
-  const state = createState({ title: "", prompt: "", language: request.language });
-  const step: Step = {
-    // Só o pipeline lê `kind` e `statuses`; aqui servem para o gerador montar o pedido.
-    kind: promptRef as ArtifactKind,
-    statuses: {},
+  const artifact = {
     promptRef,
     name: request.name ?? toolName(promptRef),
     description: request.description ?? "",
     schema: request.schema,
-    context: () => request.context,
-    save: () => {},
   };
 
   let usage: Usage | undefined;
@@ -85,15 +64,17 @@ export async function generateArtifact<T>(request: ArtifactRequest<T>): Promise<
     request.onUsage?.(u);
   };
 
-  const maxRetries = request.maxRetries ?? DEFAULT_MAX_RETRIES;
-  const retryDelayMs = request.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS;
-  let feedback: IncompleteResponseError | undefined;
-  for (let attempt = 0; ; attempt++) {
-    if (attempt > 0) await sleep(retryDelayMs * attempt);
-    try {
-      const value = (await generateStructured({
-        state,
-        step,
+  const result = await attemptUntilDone({
+    key: promptRef,
+    logContext: { promptRef },
+    maxRetries: request.maxRetries,
+    retryDelayMs: request.retryDelayMs,
+    onError: request.onError,
+    run: (feedback) =>
+      generateStructured({
+        artifact,
+        context: request.context,
+        language: request.language ?? DEFAULT_LANGUAGE,
         model: request.model,
         provider: request.provider,
         onUsage,
@@ -101,15 +82,9 @@ export async function generateArtifact<T>(request: ArtifactRequest<T>): Promise<
         params: request.params,
         onProgress: request.onProgress,
         feedback,
-      })) as T;
-      return usage ? { value, usage } : { value };
-    } catch (error) {
-      feedback = feedbackOf(error);
-      const willRetry = attempt < maxRetries && isRetryable(error);
-      safely("onError", { promptRef }, () =>
-        request.onError?.({ key: promptRef, attempt: attempt + 1, attempts: maxRetries + 1, willRetry, error }),
-      );
-      if (!willRetry) throw error;
-    }
-  }
+      }),
+  });
+  if (!result.ok) throw result.error;
+  const value = result.value as T;
+  return usage ? { value, usage } : { value };
 }
