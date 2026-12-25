@@ -1,6 +1,19 @@
 # Changelog
 
 
+## v0.3.2
+
+[compare changes](https://github.com/tklsn/generation-core/compare/v0.3.1...v0.3.2)
+
+### 💅 Refactors
+
+- Remove duplicação sem mudar comportamento ([526e174](https://github.com/tklsn/generation-core/commit/526e174))
+- Melhora a legibilidade e remove código morto ([e382ba2](https://github.com/tklsn/generation-core/commit/e382ba2))
+
+### ❤️ Contributors
+
+- Sidney Alex
+
 ## v0.3.1
 
 [compare changes](https://github.com/tklsn/generation-core/compare/v0.3.0...v0.3.1)
