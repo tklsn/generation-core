@@ -41,6 +41,11 @@ export interface PipelineOptions {
   maxRetries?: number;
   /** Espera entre tentativas = retryDelayMs × nº da tentativa. Padrão: 1500. */
   retryDelayMs?: number;
+  /**
+   * Quantos passos de épico (BDD e histórias) rodam ao mesmo tempo. Padrão: 1. Os documentos e a lista de
+   * épicos são sempre em série, porque cada um usa o anterior. Servidor local costuma atender um pedido por vez.
+   */
+  concurrency?: number;
   /** Texto parcial (streaming). `epicId` só vem em `userStories` e `bdd`. */
   onProgress?: (kind: ArtifactKind, partial: string, epicId?: string) => void;
   /** Chamado a cada mudança do estado (status, artefato novo). Use para persistir. */
@@ -115,6 +120,10 @@ class Pipeline {
   async run(state: PipelineState): Promise<PipelineState> {
     const model = this.options.model ?? state.model;
     if (!model) throw new MissingModelError();
+    const { concurrency = 1 } = this.options;
+    if (!Number.isInteger(concurrency) || concurrency < 1) {
+      throw new RangeError("`concurrency` deve ser um número inteiro a partir de 1.");
+    }
 
     // Erro de um passo já em SUCCESS é resíduo.
     for (const step of listSteps(state)) {
@@ -122,14 +131,52 @@ class Pipeline {
     }
 
     const tried = new Set<string>();
-    for (;;) {
-      // A lista é refeita a cada volta: os passos por épico nascem durante a execução.
-      const step = listSteps(state).find((s) => !isDone(s) && !tried.has(stepKey(s)));
-      if (!step) return state;
-      tried.add(stepKey(step));
-      const succeeded = await this.execute(state, step, model);
-      if (!succeeded && !step.epicId) return state;
+    // A lista é refeita a cada busca: os passos por épico nascem durante a execução.
+    const takeNext = (scope: "project" | "epic") => {
+      const step = listSteps(state).find(
+        (s) => (s.epicId ? "epic" : "project") === scope && !isDone(s) && !tried.has(stepKey(s)),
+      );
+      if (step) tried.add(stepKey(step));
+      return step;
+    };
+
+    for (let step = takeNext("project"); step; step = takeNext("project")) {
+      if (!(await this.execute(state, step, model))) return state;
     }
+    await this.runEpicSteps(state, model, concurrency, () => takeNext("epic"));
+    return state;
+  }
+
+  /** Até `concurrency` passos por vez. Falha em um épico não atrapalha os outros. */
+  private async runEpicSteps(
+    state: PipelineState,
+    model: string,
+    concurrency: number,
+    takeNext: () => Step | undefined,
+  ) {
+    const bddRuns = new Map<string, Promise<boolean>>();
+    let aborted = false;
+
+    const worker = async () => {
+      for (let step = takeNext(); step && !aborted; step = takeNext()) {
+        // As histórias usam o BDD do mesmo épico como contexto.
+        if (step.kind === "userStories") await bddRuns.get(step.epicId!);
+        const run = this.execute(state, step, model);
+        if (step.kind === "bdd") bddRuns.set(step.epicId!, run);
+        await run;
+      }
+    };
+
+    const workers = Array.from({ length: concurrency }, () =>
+      worker().catch((error: unknown) => {
+        aborted = true;
+        throw error;
+      }),
+    );
+    // Espera todos antes de lançar: nada continua mexendo no estado depois que a chamada termina.
+    const results = await Promise.allSettled(workers);
+    const failure = results.find((result) => result.status === "rejected");
+    if (failure) throw failure.reason;
   }
 
   async retry(state: PipelineState, kind: ArtifactKind, epicId?: string): Promise<PipelineState> {

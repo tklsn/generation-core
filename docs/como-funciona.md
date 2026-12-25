@@ -124,6 +124,8 @@ para sempre:
   se falhou e é um passo do projeto (documento ou épicos): para
 ```
 
+Com `concurrency` maior que 1, os passos de épico rodam vários por vez. As histórias esperam o BDD do mesmo épico; os passos do projeto continuam em série.
+
 - Retoma de onde parou: passos em `SUCCESS` são pulados. Rodar de novo depois de uma falha só refaz o que falhou.
 - Falha de **documento** ou de **épicos** para o pipeline (os passos seguintes dependem deles). Falha de **BDD** ou **histórias** de um épico não para: os outros épicos continuam.
 - Falha de artefato **não lança exceção**: o status vira `FAILURE` e o motivo vai para `state.errors`. Só erro de uso (por exemplo, sem `model`) lança.

@@ -161,13 +161,15 @@ export class OpenAICompatibleProvider implements Provider {
 
   /** Envia; se o servidor recusar uma parte do pedido que dá para tirar, tira e envia de novo. */
   private async adapting(model: string, send: () => Promise<string>): Promise<string> {
+    // O que já faltava neste envio; outro pedido em paralelo pode tirar mais partes antes da resposta.
+    const removedBefore = new Set(this.removed);
     try {
       return await send();
     } catch (error) {
       if (!isRejectedRequest(error)) throw error;
       const { message } = error as Error;
       const parts = Object.keys(REMOVABLE) as RemovablePart[];
-      const part = parts.find((name) => !this.refused(model, name) && REMOVABLE[name].test(message));
+      const part = parts.find((name) => !removedBefore.has(`${model} ${name}`) && REMOVABLE[name].test(message));
       if (!part) throw error;
       this.removed.add(`${model} ${part}`);
       return this.adapting(model, send);
