@@ -26,13 +26,15 @@ interface DocumentStep {
   previous: DocumentInput[];
 }
 
-const DOCUMENT_PROMPTS: Record<DocumentKind, string> = {
+const DOCUMENT_PROMPTS: Record<DocumentKind, keyof typeof OUTPUTS> = {
   expandedPrompt: "sofia:starter:expand-prompt",
   requirementDocument: "sofia:starter:requirement-document",
   projectPlan: "sofia:starter:project-plan",
   projectScope: "sofia:starter:project-scope",
   projectArchitecture: "sofia:starter:project-architecture",
 };
+
+export const documentSchema = (kind: DocumentKind): z.ZodType => OUTPUTS[DOCUMENT_PROMPTS[kind]].schema;
 
 /** Ordem de geração dos documentos. Fonte: deck/.../ArtifactEngineAdapter.ts e sofia-engine/.../ArtifactEngineAdapter.ts */
 export const DOCUMENT_STEPS: DocumentStep[] = DOCUMENT_KIND_VALUES.map((kind, i) => {

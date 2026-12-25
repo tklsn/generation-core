@@ -15,7 +15,7 @@ Explicação completa da arquitetura, dos perfis e dos provedores: [docs/como-fu
 - **Estado** (`PipelineState`): um objeto simples com os documentos, os épicos (com histórias e BDD), o status de cada artefato e o último erro. O pacote o altera no lugar e chama `onChange(state)` a cada mudança. É onde você persiste.
 - **`runPipeline(state, opts)`** roda ou continua: pula o que está em `SUCCESS` e tenta de novo o que falhou. Cada artefato tem 1 + 2 tentativas; pedido recusado (4xx, menos 408 e 429) e timeout não são repetidos. Se um documento falhar, o pipeline para (`status = FAILURE`, motivo em `state.errors`). Falha de artefato **não lança**; só erro de uso (ex.: sem modelo) ou erro lançado pelo seu `onChange`.
 - **`retryArtifact(state, opts, kind, epicId?)`** refaz um artefato reaproveitando o que veio antes. Refazer um documento apaga os seguintes e os épicos; `userStories` e `bdd` refazem só aquele artefato (num épico ou em todos). Passe outro `provider` para trocar de provedor.
-- **Saída estruturada**: cada provedor começa no seu modo (`response_format` json_schema ou function calling sem chamadas em paralelo). Se o servidor recusar o pedido, cai para tool com `tool_choice: "auto"` e, por último, para o schema escrito na mensagem. O formato que funcionou fica guardado por modelo, enquanto o provedor existir. Recusa e corte por tokens viram `ModelRefusalError` e `ResponseTruncatedError`. Vale para APIs compatíveis com Chat Completions.
+- **Saída estruturada**: cada provedor começa no seu modo (`response_format` json_schema ou function calling sem chamadas em paralelo). Se o servidor recusar o pedido, cai para tool com `tool_choice: "required"`, depois `"auto"` e, por último, para o schema escrito na mensagem. O formato que funcionou fica guardado por modelo, enquanto o provedor existir. Recusa e corte por tokens viram `ModelRefusalError` e `ResponseTruncatedError`. Vale para APIs compatíveis com Chat Completions.
 - **Máquina de estados** (`src/domain/generation/machine.ts`): `START`, `SUCCEED`, `FAIL` e `RESET` são as únicas mudanças de status. Ordem: documentos, épicos, todo o BDD, todas as histórias. Com `concurrency` maior que 1, as histórias de um épico esperam só o BDD dele.
 - **Onde fica cada coisa:** `src/usecases/generation/Pipeline.ts` cuida só de ordem, retentativas e estado. Quem gera o conteúdo é um _gerador_ por perfil, em `generators/` (`structured.ts` para `default`, `compact.ts` para `compact`). O provedor OpenAI e compatíveis está em `src/adapters/generation/` (a classe) e `openai/` (texto, mensagens e classificação de erros). Provedor novo = implementar `Provider`; perfil novo = um `Generator`.
 
@@ -148,8 +148,8 @@ O texto parcial do streaming (`onProgress`) continua sendo string e não deve se
 
 ### `contextMode` (D4)
 
-- `accumulated` (padrão no perfil `default`, como o D.E.C.K): cada passo recebe o prompt e todos os artefatos anteriores.
-- `previous` (padrão no perfil `compact`, e como o `sofia-engine` hoje): cada passo recebe só o artefato anterior.
+- `accumulated` (padrão no perfil `default`, como o D.E.C.K): documentos e épicos recebem o prompt e todos os artefatos anteriores; BDD e histórias recebem os dados do próprio épico.
+- `previous` (padrão no perfil `compact`, e como o `sofia-engine` hoje): cada documento recebe só o anterior; os épicos, só o contexto ampliado; BDD e histórias, só a descrição do épico.
 
 ### `concurrency`
 
@@ -224,7 +224,7 @@ e instale com `pnpm add @tklsn/generation-core`. O token precisa de `read:packag
 
 ## Publicação
 
-Igual aos outros pacotes da org: cada push na `main` roda `.github/workflows/main.yaml`, que executa `npm run release` (lint, testes, build e `npm publish`). A versão e o `CHANGELOG.md` saem do [changelogen](https://github.com/unjs/changelogen), a partir de commits no padrão Conventional Commits (`feat:`, `fix:` …).
+Igual aos outros pacotes da org: cada push na `main` roda `.github/workflows/main.yaml`, que executa `npm run release` (formatação, lint, testes, build e `npm publish`). A versão e o `CHANGELOG.md` saem do [changelogen](https://github.com/unjs/changelogen), a partir de commits no padrão Conventional Commits (`feat:`, `fix:` …).
 
 Não é preciso subir a versão no PR: se a versão do `package.json` já foi publicada, o próprio workflow a sobe pelos commits, publica e envia o commit `chore(release)` e a tag. `pnpm changelog` e `pnpm bump` servem para escolher a versão à mão. Em PRs, `.github/workflows/test.yml` roda formatação, lint, testes e build.
 

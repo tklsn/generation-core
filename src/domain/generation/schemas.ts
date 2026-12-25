@@ -1,4 +1,4 @@
-// Gerado a partir das tools v1 (prompts/v1/pt-BR/tools.ts): o zod é a fonte única do formato, dos tipos e do JSON Schema enviado ao modelo.
+// O zod é a fonte única do formato, dos tipos e do JSON Schema enviado ao modelo.
 // As descrições são o texto que o modelo lê; não as edite sem criar nova versão (v2).
 import { z } from "zod";
 

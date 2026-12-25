@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { IncompleteResponseError, ResponseTruncatedError } from "../../../domain/errors.js";
 import { chatStructured } from "../../../ports/generation/structured.js";
-import { draftOf, fit, generateFrom } from "./structured.js";
+import { draftOf, generateFrom, truncate } from "./structured.js";
 import type { Generation } from "./types.js";
 
 const MAX_DRAFT_LENGTH = 1200;
@@ -48,9 +48,9 @@ async function draftByField(header: string, { artifact, model, provider, onUsage
   };
 
   const fill = async (field: string): Promise<unknown> => {
-    const done =
-      Object.keys(draft).length > 0 ? `Já preenchido: ${fit(JSON.stringify(draft), MAX_DRAFT_LENGTH)}\n` : "";
-    const request = `${done}Preencha somente o campo «${field}». ${USE_ALL_MATERIAL}`;
+    const alreadyFilled =
+      Object.keys(draft).length > 0 ? `Já preenchido: ${truncate(JSON.stringify(draft), MAX_DRAFT_LENGTH)}\n` : "";
+    const request = `${alreadyFilled}Preencha somente o campo «${field}». ${USE_ALL_MATERIAL}`;
     try {
       return await ask(field, request).catch((error) => {
         if (error instanceof ResponseTruncatedError) return ask(field, `${request}\n${SHORTER}`);
@@ -80,8 +80,8 @@ async function draftByField(header: string, { artifact, model, provider, onUsage
   for (const field of Object.keys(shape)) {
     const value = await fill(field);
     if (value === undefined) continue;
-    draft[field] =
-      field === KEY_LISTS[artifact.promptRef] && isNamedList(value) ? await addMissing(field, value) : value;
+    const isKeyList = field === KEY_LISTS[artifact.promptRef] && isNamedList(value);
+    draft[field] = isKeyList ? await addMissing(field, value) : value;
   }
   return draft;
 }

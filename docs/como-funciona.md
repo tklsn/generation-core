@@ -29,6 +29,7 @@ O projeto segue uma divisão hexagonal: o domínio não conhece o provedor, e o 
 src/
 ├─ domain/                  regras e tipos, sem dependência de rede
 │  ├─ errors.ts             erros do pacote
+│  ├─ support.ts            apoio à decisão (opções, critérios, premissas)
 │  └─ generation/
 │     ├─ types.ts           PipelineState, Epic, UserStory, Usage, status
 │     ├─ schemas.ts         schemas zod de cada saída do modelo (fonte única)
@@ -36,9 +37,11 @@ src/
 │     └─ machine.ts         a máquina de estados de status
 ├─ ports/generation/        contratos
 │  ├─ Provider.ts           interface que todo provedor implementa
+│  ├─ PromptCatalog.ts      prompts do app, procurados antes dos v1
 │  └─ structured.ts         saída estruturada tipada sobre qualquer provedor
 ├─ usecases/generation/     o que o pacote faz
 │  ├─ Pipeline.ts           ordem, retentativas, estado, contagem de tokens
+│  ├─ generateArtifact.ts   um artefato avulso, fora do pipeline
 │  ├─ attempts.ts           o que o pipeline e o generateArtifact usam nas retentativas
 │  ├─ validate.ts           validação e reparo progressivo
 │  └─ generators/           um gerador por perfil
@@ -51,8 +54,8 @@ src/
 │  ├─ providers.ts          createProvider: configuração de cada serviço
 │  └─ MockProvider.ts       provedor simulado, para testes
 ├─ prompts/                 prompts versionados (v1, pt-BR)
-├─ export/                  exportação e importação de projetos (v1 e v2)
-├─ json.ts                  leitura de JSON, JSON parcial e detector de lixo
+├─ export/                  exportação e importação de projetos (v1, v2 e v3)
+├─ json.ts                  leitura de JSON e detector de lixo
 ├─ schema.ts                ajuste de JSON Schema para o modo estrito da OpenAI
 ├─ markdown.ts              artefatos em Markdown
 └─ index.ts                 API pública
@@ -107,8 +110,8 @@ A ordem é fixa: os 5 documentos, os épicos, **todo** o BDD, **todas** as hist�
 
 Cada passo recebe parte do que já foi gerado:
 
-- `"accumulated"` (padrão no perfil `default`): o prompt original e todos os artefatos anteriores. É o comportamento do D.E.C.K.
-- `"previous"` (padrão no perfil `compact`): só o artefato imediatamente anterior. É o comportamento do sofia-engine, e gasta menos tokens.
+- `"accumulated"` (padrão no perfil `default`): nos documentos e nos épicos, o prompt original e todos os artefatos anteriores; no BDD e nas histórias, a descrição e as funcionalidades do épico (as histórias recebem também o BDD). É o comportamento do D.E.C.K.
+- `"previous"` (padrão no perfil `compact`): nos documentos, só o artefato imediatamente anterior; nos épicos, só o contexto ampliado; no BDD e nas histórias, só a descrição do épico. É o comportamento do sofia-engine, e gasta menos tokens.
 
 ## 5. Executando o pipeline
 
@@ -160,7 +163,7 @@ Aceita outro `provider` em `options`, para trocar de modelo na retentativa.
 1. **Prompt.** `getPrompt(step.promptRef, { context, general_instructions, lang })` monta o texto (prompts versionados em `src/prompts/v1/pt-BR`). A instrução de idioma entra aqui.
 2. **Chamada tipada.** `chatStructured` converte o schema zod em JSON Schema e pede ao provedor um objeto naquele formato. Se o provedor implementa `chatWithStructuredOutput`, usa; senão cai em `chatWithTool` + zod (provedores antigos continuam funcionando).
 3. **Validação.** `validate` roda o zod (forma, campos vazios) e depois `findJunk` (`json.ts`), que detecta:
-   - texto copiado do molde do prompt (`<descrição>`, "texto de exemplo");
+   - texto copiado do molde do prompt (`<descrição>`, ou só "benefício");
    - palavra repetida em loop ("etc etc etc etc");
    - o mesmo item repetido três vezes ou mais numa lista.
 4. **Reparo progressivo** (`repair`, em `validate.ts`). Se há campos ruins, **só eles** são refeitos:
@@ -234,7 +237,7 @@ A chave de API **nunca** é guardada pelo pacote nem exportada.
 
 Fala o protocolo Chat Completions, o que cobre todos os provedores acima. Pontos importantes:
 
-- **Estratégias em cascata.** Começa pelo modo do provedor (`schema` ou `tool`). Se o servidor **recusar o pedido** (HTTP 400/422, ou 404 do OpenRouter), tenta a próxima: `schema` → `tool` (`tool_choice: "required"`) → `tool` com `"auto"` → só texto, com o JSON Schema escrito na mensagem. A estratégia que funcionou fica guardada por modelo.
+- **Estratégias em cascata.** Começa pelo modo do provedor (`schema` ou `tool`). Se o servidor **recusar o pedido** (HTTP 400/422, ou 404 que cite `tool`, `response_format` ou `parameter`, como no OpenRouter), tenta a próxima: `schema` → `tool` (`tool_choice: "required"`) → `tool` com `"auto"` → só texto, com o JSON Schema escrito na mensagem. A estratégia que funcionou fica guardada por modelo.
 - **Adaptação ao servidor.** Quando a mensagem de erro diz que o servidor não aceita algo removível (papel `system`, `parallel_tool_calls`, `stream_options`), o pacote tira aquilo e repete, uma vez por item e por modelo.
 - **Streaming.** Com `onChunk`, a resposta vem em stream e o texto parcial é entregue acumulado. O timeout cobre até a resposta começar (carga do modelo no LM Studio) e, depois, o tempo entre um pedaço e outro: se o stream parar por 10 min, a conexão é cortada e vira erro de timeout.
 - **Raciocínio.** O conteúdo entre `<think>…</think>` é removido, inclusive um `<think>` ainda aberto durante o stream.
@@ -248,7 +251,7 @@ Provedor sem rede para testes. Por padrão responde com um JSON mínimo válido 
 
 ## 9. Prompts
 
-`src/prompts/` guarda os prompts versionados (hoje só `v1/pt-BR`). `getPrompt(chave, parâmetros, locale?)` monta o texto e `getToolDefinition(chave)` devolve a tool. Pedir um idioma que não existe lança `PromptLocaleNotAvailableError`. Texto novo de prompt = nova versão, para não mudar silenciosamente o comportamento de projetos já gerados.
+`src/prompts/` guarda os prompts versionados (hoje só `v1/pt-BR`). `getPrompt(chave, parâmetros, locale?, catálogo?)` monta o texto e `getToolDefinition(chave)` devolve a tool. Pedir um idioma que não existe lança `PromptLocaleNotAvailableError`. Texto novo de prompt = nova versão, para não mudar silenciosamente o comportamento de projetos já gerados.
 
 Os **schemas** das saídas moram em `domain/generation/schemas.ts` e são a fonte única: dele saem o JSON Schema enviado ao modelo, a validação e os tipos do estado.
 
@@ -296,7 +299,7 @@ Para saber o gasto de uma execução, subtraia o total anterior.
 
 **Novo perfil de geração.** Escreva um `Generator` (`({ artifact, context, language, model, provider, ... }) => Promise<unknown>`) em `usecases/generation/generators/` e escolha-o em `Pipeline.generate`. O retorno ainda precisa passar por `validate`.
 
-**Novo artefato.** Adicione o schema em `schemas.ts`, o prompt em `prompts/`, e o passo em `steps.ts`; o pipeline, o export e o status já tratam o resto.
+**Novo artefato.** Adicione o schema em `schemas.ts`, o prompt em `prompts/`, e o passo em `steps.ts`; o pipeline e o status já tratam o resto. Um documento novo também entra em `types.ts` (`DOCUMENT_KIND_VALUES` e `Documents`) e em `export/schema.ts`. Sem isso, o arquivo é exportado, mas não importa de volta.
 
 **Novo modelo local.** Nada a fazer. Ajuste amostragem (`sampling`, `chatSampling`) se o modelo entrar em loop; os valores atuais foram medidos com o `granite4:350m`.
 

@@ -1,16 +1,8 @@
 import { z } from "zod";
 import { PROMPTS_VERSION } from "../prompts/index.js";
-import { DOCUMENT_KINDS } from "../domain/generation/steps.js";
+import { DOCUMENT_KINDS, documentSchema } from "../domain/generation/steps.js";
 import type { DocumentKind, Documents, Epic, PipelineState } from "../domain/generation/types.js";
-import {
-  type Bdd,
-  BddSchema,
-  ExpandedPromptSchema,
-  ProjectArchitectureSchema,
-  ProjectPlanSchema,
-  ProjectScopeSchema,
-  RequirementDocumentSchema,
-} from "../domain/generation/schemas.js";
+import { type Bdd, BddSchema } from "../domain/generation/schemas.js";
 import { DecisionSupportSchema, type DecisionSupport, type ProjectApp } from "../domain/support.js";
 import {
   CURRENT_SCHEMA_VERSION,
@@ -23,14 +15,6 @@ import {
 } from "./schema.js";
 
 export * from "./schema.js";
-
-const SCHEMA_OF: Record<DocumentKind, z.ZodType> = {
-  expandedPrompt: ExpandedPromptSchema,
-  requirementDocument: RequirementDocumentSchema,
-  projectPlan: ProjectPlanSchema,
-  projectScope: ProjectScopeSchema,
-  projectArchitecture: ProjectArchitectureSchema,
-};
 
 function parseJson(text: string, message: string): unknown {
   try {
@@ -64,7 +48,7 @@ export function parseDocument<K extends DocumentKind>(
   json: string,
 ): NonNullable<PipelineState["documents"][K]> {
   const content = parseJson(json, `O documento "${kind}" não é um JSON válido.`);
-  return validate(SCHEMA_OF[kind], content, `O documento "${kind}" não tem o formato esperado`) as NonNullable<
+  return validate(documentSchema(kind), content, `O documento "${kind}" não tem o formato esperado`) as NonNullable<
     PipelineState["documents"][K]
   >;
 }

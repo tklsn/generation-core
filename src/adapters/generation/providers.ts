@@ -48,7 +48,7 @@ const CONFIG: Record<ProviderName, Config> = {
 
 export function createProvider({ provider, apiKey, baseURL, fetch, retryDelayMs }: CreateProviderOptions): Provider {
   // Servidores locais ignoram a chave, mas o SDK exige uma.
-  const local = provider === "ollama" || provider === "lmstudio";
+  const local = CONFIG[provider] === LOCAL;
   return new OpenAICompatibleProvider({
     ...CONFIG[provider],
     baseURL: baseURL ?? PROVIDER_URLS[provider],
