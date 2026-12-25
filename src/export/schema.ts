@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 import { AI_STATUSES, DOCUMENT_KIND_VALUES, STORY_PRIORITIES, STORY_PROGRESS } from "../domain/generation/types.js";
 import {
   BddSchema,

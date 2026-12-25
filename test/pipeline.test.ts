@@ -11,7 +11,16 @@ import {
   retryArtifact,
   runPipeline,
 } from "../src/index.js";
-import { fastOpts, stepOrRepair, systemOf as system, toolName, validFor } from "./helpers.js";
+import {
+  epic,
+  epicsReply,
+  fastOpts,
+  httpError,
+  stepOrRepair,
+  systemOf as system,
+  toolName,
+  validFor,
+} from "./helpers.js";
 
 const DOC_TOOLS = DOCUMENT_STEPS.map((s) => getToolDefinition(s.promptRef)!.name);
 const names = (p: MockProvider) => p.calls.map(toolName);
@@ -181,12 +190,7 @@ describe("falha e retentativa", () => {
   it("falha num épico não impede os outros nem os documentos", async () => {
     const provider = new MockProvider((call) => {
       if (call.tool!.name === "create_epics") {
-        return JSON.stringify({
-          epics: [
-            { name: "A", description: "épico A", features: ["f"] },
-            { name: "B", description: "épico B", features: ["f"] },
-          ],
-        });
+        return epicsReply(epic("A", "épico A"), epic("B", "épico B"));
       }
       if (call.tool!.name === "create_user_stories" && call.messages[0]!.content.includes("épico A")) {
         throw new Error("falha só no A");
@@ -386,12 +390,11 @@ describe("perfil compact (modelo pequeno)", () => {
     expect(calls[4]!.messages.at(-1)!.content).toContain("mais curtos");
   });
 
-  const epic = (name: string) => ({ name, description: `sobre ${name}`, features: ["f"] });
   const epicNames = async (second: () => string) => {
     let asked = 0;
     const provider = new MockProvider((call) => {
       if (call.tool!.name !== "create_epics") return validFor(call);
-      return asked++ === 0 ? JSON.stringify({ epics: [epic("Vendas"), epic("Entrega")] }) : second();
+      return asked++ === 0 ? epicsReply(epic("Vendas"), epic("Entrega")) : second();
     });
     const state = await runPipeline(newState(), compact(provider));
     expect(state.errors).toEqual({});
@@ -401,7 +404,7 @@ describe("perfil compact (modelo pequeno)", () => {
   };
 
   it("pergunta o que faltou na lista de épicos e soma só o que é novo", async () => {
-    const names = await epicNames(() => JSON.stringify({ epics: [epic("entrega "), epic("Pagamento")] }));
+    const names = await epicNames(() => epicsReply(epic("entrega "), epic("Pagamento")));
     expect(names).toEqual(["Vendas", "Entrega", "Pagamento"]);
   });
 
@@ -419,7 +422,7 @@ describe("perfil compact (modelo pequeno)", () => {
 
   it("erro do provedor interrompe o passo em vez de virar campo ausente", async () => {
     const provider = new MockProvider(() => {
-      throw Object.assign(new Error("chave inválida"), { status: 401 });
+      throw httpError(401, "chave inválida");
     });
     const state = await runPipeline(newState(), compact(provider));
     expect(state.errors).toEqual({ expandedPrompt: "chave inválida" });
@@ -433,7 +436,7 @@ describe("resposta com molde copiado", () => {
     const provider = new MockProvider((call) => {
       if (first && call.tool!.name === "create_epics") {
         first = false;
-        return JSON.stringify({ epics: [{ name: "benefício", description: "d", features: ["f"] }] });
+        return epicsReply(epic("benefício", "d"));
       }
       return validFor(call);
     });
@@ -463,12 +466,7 @@ describe("reparo progressivo e saída estruturada tipada", () => {
   it("refaz só o item ruim e mantém os itens bons (sem refazer o artefato inteiro)", async () => {
     const provider = new MockProvider((call) => {
       if (call.tool!.name === "create_epics") {
-        return JSON.stringify({
-          epics: [
-            { name: "Bom", description: "descrição boa", features: ["f"] },
-            { name: "", description: "sem nome", features: ["f"] },
-          ],
-        });
+        return epicsReply(epic("Bom", "descrição boa"), epic("", "sem nome"));
       }
       if (call.tool!.name === "corrigir_trecho") {
         return JSON.stringify({ value: { name: "Consertado", description: "agora com nome", features: ["f"] } });
@@ -485,12 +483,7 @@ describe("reparo progressivo e saída estruturada tipada", () => {
   it("item que não tem conserto é descartado se a lista tem outros", async () => {
     const provider = new MockProvider((call) => {
       if (call.tool!.name === "create_epics") {
-        return JSON.stringify({
-          epics: [
-            { name: "Bom", description: "ok", features: ["f"] },
-            { name: "", description: "ruim", features: ["f"] },
-          ],
-        });
+        return epicsReply(epic("Bom", "ok"), epic("", "ruim"));
       }
       return call.tool!.name === "corrigir_trecho" ? '{"value":{}}' : validFor(call);
     });

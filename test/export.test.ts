@@ -10,18 +10,13 @@ import {
   type DecisionSupport,
   type PipelineState,
 } from "../src/index.js";
-import { fastOpts, validFor } from "./helpers.js";
+import { epic, epicsReply, fastOpts, validFor } from "./helpers.js";
 
 /** Projeto completo, com 2 épicos (cada um com histórias e BDD). */
 async function fullProject(): Promise<PipelineState> {
   const provider = new MockProvider((call) =>
     call.tool!.name === "create_epics"
-      ? JSON.stringify({
-          epics: [
-            { name: "A", description: "épico A", features: ["f1", "f2"] },
-            { name: "B", description: "épico B", features: ["f3"] },
-          ],
-        })
+      ? epicsReply({ ...epic("A"), features: ["f1", "f2"] }, { ...epic("B"), features: ["f3"] })
       : validFor(call),
   );
   const state = createState({

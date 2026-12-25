@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 import { IncompleteResponseError, type OutputIssue } from "../../domain/errors.js";
 import { dropCopies, findJunk } from "../../json.js";
 import { invalidResponse, issuesOf } from "../../ports/generation/structured.js";

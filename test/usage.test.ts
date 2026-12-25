@@ -8,6 +8,7 @@ import {
   runPipeline,
   type Usage,
 } from "../src/index.js";
+import { streamReply } from "./helpers.js";
 
 const MESSAGES = [{ role: "user" as const, content: "oi" }];
 const USAGE = { prompt_tokens: 7, completion_tokens: 3, total_tokens: 10 };
@@ -25,9 +26,7 @@ describe("contagem de tokens", () => {
         if (!body.stream) {
           return Response.json({ choices: [{ index: 0, finish_reason: "stop", message }], usage: USAGE });
         }
-        const chunks = [{ choices: [{ index: 0, delta: message }] }, { choices: [], usage: USAGE }];
-        const sse = chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join("") + "data: [DONE]\n\n";
-        return new Response(sse, { headers: { "content-type": "text/event-stream" } });
+        return streamReply([{ choices: [{ index: 0, delta: message }] }, { choices: [], usage: USAGE }]);
       }) as typeof fetch,
     });
     const seen: Usage[] = [];

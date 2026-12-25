@@ -12,7 +12,7 @@ import {
   toStrictSchema,
 } from "../src/index.js";
 import { parseJsonObject } from "../src/json.js";
-import { fastOpts, toolName, validFor } from "./helpers.js";
+import { epic, epicsReply, fastOpts, httpError, streamReply, toolName, validFor } from "./helpers.js";
 
 const Flows = z.object({ flows: z.array(z.string().min(1)).min(1) });
 
@@ -55,12 +55,11 @@ describe("épicos", () => {
   const newState = () => createState({ title: "t", prompt: "p", model: "m" });
 
   it("compact: a segunda pergunta não cria épicos repetidos", async () => {
-    const epic = (name: string) => ({ name, description: `sobre ${name}`, features: ["f"] });
     const provider = new MockProvider((call) => {
       if (toolName(call) !== "create_epics") return validFor(call);
       const isSecond = call.messages.at(-1)!.content.startsWith("Compare");
       const names = isSecond ? ["Relatórios", "relatórios", "Cadastro"] : ["Cadastro"];
-      return JSON.stringify({ epics: names.map(epic) });
+      return epicsReply(...names.map((name) => epic(name)));
     });
     const state = await runPipeline(newState(), { ...fastOpts(provider), profile: "compact" });
     expect(state.epics.map((e) => e.name)).toEqual(["Cadastro", "Relatórios"]);
@@ -68,7 +67,7 @@ describe("épicos", () => {
 
   it("refazer os épicos apaga os erros dos épicos antigos", async () => {
     const failing = new MockProvider((call) => {
-      if (toolName(call) === "generate_bdd_scenarios") throw Object.assign(new Error("caiu"), { status: 400 });
+      if (toolName(call) === "generate_bdd_scenarios") throw httpError(400);
       return validFor(call);
     });
     const state = await runPipeline(newState(), fastOpts(failing));
@@ -112,9 +111,7 @@ describe("leitura da resposta", () => {
         const toolCalls = [call(0, '{"flows":["a"]}'), call(1, '{"flows":["b"]}')];
         return Response.json({ choices: [{ finish_reason: "tool_calls", message: { tool_calls: toolCalls } }] });
       }
-      const events = pieces.map((piece) => JSON.stringify({ choices: [{ delta: { tool_calls: [piece] } }] }));
-      const body = [...events, "[DONE]"].map((event) => `data: ${event}\n\n`).join("");
-      return new Response(body, { headers: { "content-type": "text/event-stream" } });
+      return streamReply(pieces.map((piece) => ({ choices: [{ delta: { tool_calls: [piece] } }] })));
     }) as typeof globalThis.fetch;
     const provider = createProvider({ provider: "anthropic", apiKey: "k", fetch });
     const request = { provider, model: "m", promptRef: "sofia:starter:epic-map", context: "x", schema: Flows };

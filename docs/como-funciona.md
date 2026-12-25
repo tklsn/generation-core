@@ -40,7 +40,8 @@ src/
 │  ├─ PromptCatalog.ts      prompts do app, procurados antes dos v1
 │  └─ structured.ts         saída estruturada tipada sobre qualquer provedor
 ├─ usecases/generation/     o que o pacote faz
-│  ├─ Pipeline.ts           ordem, retentativas, estado, contagem de tokens
+│  ├─ Pipeline.ts           ordem, retentativas, contagem de tokens
+│  ├─ state.ts              cria o estado e desfaz artefatos para refazer
 │  ├─ generateArtifact.ts   um artefato avulso, fora do pipeline
 │  ├─ attempts.ts           o que o pipeline e o generateArtifact usam nas retentativas
 │  ├─ validate.ts           validação e reparo progressivo
@@ -50,7 +51,7 @@ src/
 │     └─ compact.ts         perfil "compact" (modelos locais pequenos)
 ├─ adapters/generation/     implementações dos contratos
 │  ├─ OpenAICompatibleProvider.ts   provedor para APIs no formato Chat Completions
-│  ├─ openai/               texto, mensagens e classificação de erros do provedor
+│  ├─ openai/               mensagens, leitura da resposta e classificação de erros do provedor
 │  ├─ providers.ts          createProvider: configuração de cada serviço
 │  └─ MockProvider.ts       provedor simulado, para testes
 ├─ prompts/                 prompts versionados (v1, pt-BR)

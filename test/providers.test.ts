@@ -10,6 +10,7 @@ import {
   ResponseTruncatedError,
   type ProviderName,
 } from "../src/index.js";
+import { streamReply } from "./helpers.js";
 
 const TOOL = getToolDefinition("sofia:starter:expand-prompt")!;
 const MESSAGES = [{ role: "system" as const, content: "sistema" }];
@@ -210,18 +211,11 @@ describe("adaptadores de provedor (fetch simulado, sem rede)", () => {
   });
 
   it("openai: streaming de structured outputs acumula o conteúdo", async () => {
-    const sse =
-      [
+    const f = (async () =>
+      streamReply([
         { choices: [{ delta: { content: '{"a":' } }] },
         { choices: [{ delta: { content: "1}" }, finish_reason: "stop" }] },
-      ]
-        .map(
-          (c) =>
-            `data: ${JSON.stringify({ id: "x", object: "chat.completion.chunk", created: 0, model: "m", ...c })}\n\n`,
-        )
-        .join("") + "data: [DONE]\n\n";
-    const f = (async () =>
-      new Response(sse, { status: 200, headers: { "content-type": "text/event-stream" } })) as typeof fetch;
+      ])) as typeof fetch;
     const partials: string[] = [];
     const out = await createProvider({ provider: "openai", apiKey: "k", fetch: f }).chatWithTool(
       MESSAGES,
@@ -234,18 +228,11 @@ describe("adaptadores de provedor (fetch simulado, sem rede)", () => {
   });
 
   it("streaming: acumula os pedaços e entrega o texto parcial", async () => {
-    const sse =
-      [
+    const f = (async () =>
+      streamReply([
         { choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '{"a":' } }] } }] },
         { choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '"b"}' } }] } }] },
-      ]
-        .map(
-          (c) =>
-            `data: ${JSON.stringify({ id: "x", object: "chat.completion.chunk", created: 0, model: "m", ...c })}\n\n`,
-        )
-        .join("") + "data: [DONE]\n\n";
-    const f = (async () =>
-      new Response(sse, { status: 200, headers: { "content-type": "text/event-stream" } })) as typeof fetch;
+      ])) as typeof fetch;
 
     const partials: string[] = [];
     const out = await createProvider({ provider: "anthropic", apiKey: "k", fetch: f }).chatWithTool(

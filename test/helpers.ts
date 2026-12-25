@@ -18,3 +18,18 @@ export const validFor = (call: MockCall, extra: { marca?: string } = {}) => {
 /** Os dois nomes que um passo usa: a chamada normal e o reparo de um trecho. */
 export const stepOrRepair = (call: MockCall, name: string) =>
   call.tool!.name === name || call.tool!.name === "corrigir_trecho";
+
+/** Erro com o status HTTP que o provedor devolveria. */
+export const httpError = (status: number, message = `HTTP ${status}`) => Object.assign(new Error(message), { status });
+
+export const epic = (name: string, description = `épico ${name}`) => ({ name, description, features: ["f"] });
+
+/** Resposta de `create_epics` com os épicos dados. */
+export const epicsReply = (...epics: ReturnType<typeof epic>[]) => JSON.stringify({ epics });
+
+/** Resposta em stream, já completa, com um evento para cada pedaço. */
+export function streamReply(chunks: object[]): Response {
+  const events = [...chunks.map((chunk) => JSON.stringify(chunk)), "[DONE]"];
+  const body = events.map((event) => `data: ${event}\n\n`).join("");
+  return new Response(body, { headers: { "content-type": "text/event-stream" } });
+}

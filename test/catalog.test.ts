@@ -12,7 +12,7 @@ import {
   type Provider,
   type Usage,
 } from "../src/index.js";
-import { fastOpts, systemOf, toolName } from "./helpers.js";
+import { fastOpts, httpError, systemOf, toolName } from "./helpers.js";
 
 const catalog = (entries: Record<string, { header: string; loop?: string[] }>): PromptCatalog => ({
   version: "app-1",
@@ -103,7 +103,7 @@ describe("generateArtifact", () => {
     const provider: Provider = {
       chat: async () => "",
       chatWithTool: async (_messages, _model, _tool, _onChunk, onUsage) => {
-        if (++calls === 1) throw Object.assign(new Error("limite"), { status: 429 });
+        if (++calls === 1) throw httpError(429, "limite");
         onUsage?.({ inputTokens: 10, outputTokens: 5 });
         return JSON.stringify({ assumptions: [{ text: "ok" }] });
       },
@@ -149,7 +149,7 @@ describe("generateArtifact", () => {
 
   it("não tenta de novo um erro de pedido (4xx) e o devolve", async () => {
     const provider = new MockProvider(() => {
-      throw Object.assign(new Error("pedido inválido"), { status: 400 });
+      throw httpError(400, "pedido inválido");
     });
     await expect(generateArtifact({ ...base, provider, context: "C" })).rejects.toThrow("pedido inválido");
     expect(provider.calls).toHaveLength(1);

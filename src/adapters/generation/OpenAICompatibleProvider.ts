@@ -16,7 +16,8 @@ import {
 } from "./openai/errors.js";
 import { stopWhenIdle } from "./openai/idle.js";
 import { ensureUserTurn, withoutSystem, withSchemaInText } from "./openai/messages.js";
-import { stripThinking, visibleText } from "./openai/thinking.js";
+import { readResponse, readStream, type Reply } from "./openai/reply.js";
+import { stripThinking } from "./openai/thinking.js";
 
 // Cobre o load JIT do modelo (LM Studio) + geração de modelos de raciocínio.
 const LLM_TIMEOUT_MS = 10 * 60 * 1000;
@@ -73,18 +74,6 @@ interface ReplyOptions {
   structured: boolean;
   onChunk?: (accumulated: string) => void;
   onUsage?: (usage: Usage) => void;
-}
-
-/** Resposta do modelo, igual com ou sem stream. */
-interface Reply {
-  toolArguments: string;
-  content: string;
-  refusal?: string | null;
-  finishReason?: string | null;
-}
-
-function reportUsage(usage: OpenAI.CompletionUsage | null | undefined, onUsage: ReplyOptions["onUsage"]) {
-  if (usage) onUsage?.({ inputTokens: usage.prompt_tokens, outputTokens: usage.completion_tokens });
 }
 
 /** O JSON da resposta; sem JSON, devolve o texto como veio e quem chama decide. */
@@ -252,15 +241,7 @@ export class OpenAICompatibleProvider implements Provider {
 
   private async replyAtOnce(params: Params, onUsage: ReplyOptions["onUsage"]): Promise<Reply> {
     const response = await this.retryOnce(() => this.client.chat.completions.create(params, this.requestOptions));
-    reportUsage(response.usage, onUsage);
-    const choice = response.choices[0];
-    const call = choice?.message?.tool_calls?.[0];
-    return {
-      toolArguments: call?.type === "function" ? call.function.arguments : "",
-      content: choice?.message?.content ?? "",
-      refusal: choice?.message?.refusal,
-      finishReason: choice?.finish_reason,
-    };
+    return readResponse(response, onUsage);
   }
 
   // O timeout do SDK cobre só até os headers (load JIT + prompt); depois vale o limite de `stopWhenIdle`.
@@ -271,36 +252,22 @@ export class OpenAICompatibleProvider implements Provider {
   ): Promise<Reply> {
     // Depois do primeiro texto não dá para repetir: quem chama já recebeu parte da resposta.
     let started = false;
+    const onText = (accumulated: string) => {
+      started = true;
+      onChunk(accumulated);
+    };
 
-    const readStream = async () => {
+    const readReply = async () => {
       // Em stream, o servidor só manda os tokens se for pedido.
       const askUsage = onUsage && !this.memoryOf(params.model).refusedParts.has("stream_options");
       const stream = await this.client.chat.completions.create(
         { ...params, stream: true, ...(askUsage ? { stream_options: { include_usage: true } } : {}) },
         this.requestOptions,
       );
-      const reply = { toolArguments: "", content: "", refusal: "", finishReason: undefined as Reply["finishReason"] };
-      let firstCall: number | undefined;
-      for await (const chunk of stopWhenIdle(stream, this.requestOptions.timeout)) {
-        reportUsage(chunk.usage, onUsage);
-        const choice = chunk.choices[0];
-        // Só a primeira tool call vale, como sem stream; juntar duas daria um JSON inválido.
-        const toolCalls = choice?.delta?.tool_calls ?? [];
-        firstCall ??= toolCalls[0]?.index;
-        const argumentsPiece = toolCalls.find((call) => call.index === firstCall)?.function?.arguments ?? "";
-        const contentPiece = choice?.delta?.content ?? "";
-        reply.finishReason = choice?.finish_reason ?? reply.finishReason;
-        reply.refusal += choice?.delta?.refusal ?? "";
-        reply.toolArguments += argumentsPiece;
-        reply.content += contentPiece;
-        if (!argumentsPiece && !contentPiece) continue;
-        started = true;
-        onChunk(visibleText(reply.toolArguments || reply.content));
-      }
-      return reply;
+      return readStream(stopWhenIdle(stream, this.requestOptions.timeout), onText, onUsage);
     };
 
-    return this.retryOnce(readStream, () => !started);
+    return this.retryOnce(readReply, () => !started);
   }
 
   private async retryOnce<T>(call: () => Promise<T>, canRetry: () => boolean = () => true): Promise<T> {
