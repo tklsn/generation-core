@@ -1,6 +1,35 @@
 # Changelog
 
 
+## v0.5.0
+
+[compare changes](https://github.com/tklsn/generation-core/compare/v0.4.0...v0.5.0)
+
+### 🚀 Enhancements
+
+- ⚠️  Refaz o perfil compact, que passa a gerar campo a campo ([b3817ac](https://github.com/tklsn/generation-core/commit/b3817ac))
+
+### 🩹 Fixes
+
+- Não repete a geração após timeout nem por erro no onProgress ([5393c0f](https://github.com/tklsn/generation-core/commit/5393c0f))
+
+### 💅 Refactors
+
+- Junta as retentativas e tira o estado falso do generateArtifact ([6004b46](https://github.com/tklsn/generation-core/commit/6004b46))
+- **provider:** Deixa explícitas as três recuperações de um pedido ([0f85122](https://github.com/tklsn/generation-core/commit/0f85122))
+
+### 📖 Documentation
+
+- Atualiza o README com perfis, paralelismo e callbacks ([632e2f2](https://github.com/tklsn/generation-core/commit/632e2f2))
+
+#### ⚠️ Breaking Changes
+
+- ⚠️  Refaz o perfil compact, que passa a gerar campo a campo ([b3817ac](https://github.com/tklsn/generation-core/commit/b3817ac))
+
+### ❤️ Contributors
+
+- Sidney Alex
+
 ## v0.4.0
 
 [compare changes](https://github.com/tklsn/generation-core/compare/v0.3.2...v0.4.0)
