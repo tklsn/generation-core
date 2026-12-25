@@ -2,6 +2,7 @@ import { IncompleteResponseError, MissingModelError } from "../../domain/errors.
 import { transition, type StepEvent } from "../../domain/generation/machine.js";
 import { type ContextMode, DOCUMENT_KINDS, listSteps, type Step, stepKey } from "../../domain/generation/steps.js";
 import type { ArtifactKind, DocumentKind, PipelineState, Usage } from "../../domain/generation/types.js";
+import type { PromptCatalog } from "../../ports/generation/PromptCatalog.js";
 import type { Provider } from "../../ports/generation/Provider.js";
 import { generateCompact } from "./generators/compact/index.js";
 import { generateStructured } from "./generators/structured.js";
@@ -17,6 +18,11 @@ export interface PipelineOptions {
    * Vai como está: quem chama escreve o enquadramento. Não é salvo no estado. Não se aplica ao perfil "compact".
    */
   extraContext?: string;
+  /**
+   * Prompts do app, procurados antes dos v1 do pacote (ex.: um catálogo guardado no servidor do app).
+   * Não se aplica ao perfil "compact", que não usa prompts.
+   */
+  prompts?: PromptCatalog;
   /**
    * "compact" é para modelos minúsculos (ex.: granite 350M): perguntas curtas em texto puro, com exemplo,
    * e o objeto montado em código. Usa só `provider.chat`. Padrão: "default" (saída estruturada).
@@ -75,7 +81,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** Erro de pedido (4xx) ou marcado pelo provedor como definitivo não muda se repetir. */
-function isRetryable(error: unknown): boolean {
+export function isRetryable(error: unknown): boolean {
   const { status, retryable } = (error ?? {}) as { status?: unknown; retryable?: unknown };
   if (retryable === false) return false;
   if (typeof status !== "number") return true;
@@ -170,6 +176,7 @@ class Pipeline {
       feedback,
       provider: this.options.provider,
       contextMode: this.options.contextMode,
+      prompts: this.options.prompts,
       onUsage: this.count(state),
       onProgress: (partial) =>
         this.notify(state, "onProgress", () => this.options.onProgress?.(step.kind, partial, step.epicId)),

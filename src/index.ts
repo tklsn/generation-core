@@ -12,7 +12,10 @@ export type { CreateProviderOptions, ProviderName } from "./adapters/generation/
 export { OpenAICompatibleProvider } from "./adapters/generation/OpenAICompatibleProvider.js";
 export { exampleFromSchema, MockProvider } from "./adapters/generation/MockProvider.js";
 export type { MockCall, MockHandler } from "./adapters/generation/MockProvider.js";
-export { getPrompt, getToolDefinition, listPromptKeys, PROMPTS_VERSION } from "./prompts/index.js";
+export { getPrompt, getToolDefinition, listPromptKeys, PROMPTS_VERSION, v1Catalog } from "./prompts/index.js";
+export type { PromptCatalog, PromptTemplate } from "./ports/generation/PromptCatalog.js";
+export { generateArtifact } from "./usecases/generation/generateArtifact.js";
+export type { ArtifactRequest, ArtifactResult } from "./usecases/generation/generateArtifact.js";
 export { DOCUMENT_KINDS, DOCUMENT_STEPS } from "./domain/generation/steps.js";
 export type { ContextMode } from "./domain/generation/steps.js";
 export { createState, retryArtifact, runPipeline } from "./usecases/generation/Pipeline.js";

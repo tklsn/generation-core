@@ -211,6 +211,36 @@ await retryArtifact(
 );
 ```
 
+### Prompts e artefatos do app
+
+O pacote traz os prompts v1 do pipeline (`v1Catalog`). Um app pode guardar prompts próprios fora do pacote, por exemplo no servidor, e passá-los como um `PromptCatalog`:
+
+```ts
+const prompts: PromptCatalog = {
+  version: "meu-app-1",
+  get: (key) => catalogo[key], // { header, loop? } ou undefined
+};
+```
+
+- **No pipeline:** `runPipeline(state, { provider, prompts })` e `retryArtifact` procuram cada chave primeiro em `prompts` e, se não acharem, usam o v1. Assim dá para trocar só um passo.
+- **Texto como está:** o prompt do catálogo vai como o app escreveu, só com `%{nome}%` trocado pelos parâmetros (`context`, `general_instructions`, `lang`). Os ajustes do v1, como tirar os pedidos de Markdown e acrescentar o pedido de detalhe, valem só para os prompts v1.
+- **Artefato avulso:** `generateArtifact` roda um prompt e um schema zod do app fora do pipeline, com o mesmo tratamento dos passos: saída estruturada, reparo só do campo ou item com problema, retentativas e a resposta ruim devolvida ao modelo. Não lê nem grava estado.
+
+```ts
+const { value, usage } = await generateArtifact({
+  provider,
+  model: "gpt-5.4-mini",
+  prompts, // o catálogo do app
+  promptRef: "meu-app:decisao:premissas",
+  schema: ExtractSchema, // zod, definido no app
+  context: material, // entra em %{context}%
+  language: "pt-BR",
+  params: { limite: "10" }, // outros %{nome}% do prompt
+});
+```
+
+Prompt que não está no catálogo nem no v1 lança `PromptNotFoundError` antes de chamar o modelo. O perfil `compact` não usa prompts, então ignora o catálogo. A versão gravada no export (`generation.promptsVersion`) continua sendo a do v1.
+
 ### Idioma
 
 `language` é o idioma de **saída** (`"pt-BR"`, `"en"`, `"en-US"`…), enviado como instrução em cada passo. Os **prompts** da v1 estão só em pt-BR (D6); `getPrompt(key, params, "en-US")` lança `PromptLocaleNotAvailableError` até existir a tradução. Prompts versionados em `src/prompts/v1/`; texto novo = nova versão.

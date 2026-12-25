@@ -3,6 +3,7 @@ import type { FunctionDefinition, PromptLocale } from "../domain/generation/type
 import { prompts as ptBR } from "./v1/pt-BR/prompts.js";
 import { z } from "zod";
 import { OUTPUTS } from "../domain/generation/schemas.js";
+import type { PromptCatalog, PromptTemplate } from "../ports/generation/PromptCatalog.js";
 
 export const PROMPTS_VERSION = "v1";
 
@@ -34,6 +35,15 @@ const DETAIL_INSTRUCTION =
   "Quanto mais informação relevante e específica, melhor. " +
   "Nao devolva objeto parcial, campos vazios, listas vazias ou apenas o titulo da secao.";
 
+/** Os prompts v1 que vêm no pacote, como catálogo. `getPrompt` cai neles quando outro catálogo não tem a chave. */
+export const v1Catalog: PromptCatalog = {
+  version: PROMPTS_VERSION,
+  get: (key, locale = "pt-BR") => registry[locale]?.[key]?.prompts,
+};
+
+const render = (template: PromptTemplate, params: Record<string, string>) =>
+  [template.header, ...(template.loop ?? [])].map((part) => interpolate(part, params)).join("\n\n");
+
 // Perfil para modelos pequenos: regras curtas, sem pedir "profundidade máxima" (que gera enchimento e repetição).
 export function listPromptKeys(): string[] {
   return Object.keys(ptBR);
@@ -47,8 +57,20 @@ export function getToolDefinition(key: string): FunctionDefinition | undefined {
   return { name: output.name, ...(output.description ? { description: output.description } : {}), parameters };
 }
 
-/** Monta o texto do prompt (todos os prompts do pipeline têm tool: o `loop` vira parte do header). */
-export function getPrompt(key: string, params: Record<string, string>, locale: PromptLocale = "pt-BR"): string {
+/**
+ * Monta o texto do prompt (todos os prompts do pipeline têm tool: o `loop` vira parte do header).
+ * Com `catalog`, a chave é procurada primeiro nele; o texto de lá vai como está, só com os parâmetros trocados.
+ * Sem a chave no catálogo, vale o v1 do pacote, com os ajustes de sempre.
+ */
+export function getPrompt(
+  key: string,
+  params: Record<string, string>,
+  locale: PromptLocale = "pt-BR",
+  catalog?: PromptCatalog,
+): string {
+  const custom = catalog?.get(key, locale);
+  if (custom) return render(custom, params);
+
   const entries = registry[locale];
   if (!entries) throw new PromptLocaleNotAvailableError(key, locale);
   const entry = entries[key];

@@ -28,13 +28,21 @@ export const generateStructured: Generator = async ({
   contextMode = "accumulated",
   onProgress,
   feedback,
+  prompts,
+  params,
 }: Generation) => {
   // O `loop` do prompt já está dentro do header (ver prompts/index.ts).
-  const header = getPrompt(step.promptRef, {
-    context: step.context(contextMode),
-    general_instructions: langInstruction(state.language),
-    lang: state.language,
-  });
+  const header = getPrompt(
+    step.promptRef,
+    {
+      ...params,
+      context: step.context(contextMode),
+      general_instructions: langInstruction(state.language),
+      lang: state.language,
+    },
+    undefined,
+    prompts,
+  );
   const messages: ChatMessage[] = [
     { role: "system", content: header },
     { role: "user", content: "Execute a tarefa descrita acima." },
