@@ -1,9 +1,9 @@
 import type { z } from "zod";
 import type { OutputIssue } from "../errors.js";
+import { type StepEvent, transition } from "./machine.js";
 import { type Bdd, type EpicList, OUTPUTS, type StoryList } from "./schemas.js";
 import {
   type AIStatus,
-  type ArtifactKind,
   DOCUMENT_KIND_VALUES,
   type DocumentKind,
   type Epic,
@@ -18,53 +18,6 @@ import {
  * - "previous": só o artefato imediatamente anterior (comportamento do sofia-engine).
  */
 export type ContextMode = "accumulated" | "previous";
-
-type DocumentInput = "prompt" | DocumentKind;
-
-interface DocumentStep {
-  kind: DocumentKind;
-  promptRef: string;
-  accumulated: DocumentInput[];
-  previous: DocumentInput[];
-}
-
-const DOCUMENT_PROMPTS: Record<DocumentKind, keyof typeof OUTPUTS> = {
-  expandedPrompt: "sofia:starter:expand-prompt",
-  requirementDocument: "sofia:starter:requirement-document",
-  projectPlan: "sofia:starter:project-plan",
-  projectScope: "sofia:starter:project-scope",
-  projectArchitecture: "sofia:starter:project-architecture",
-};
-
-export const documentSchema = (kind: DocumentKind): z.ZodType => OUTPUTS[DOCUMENT_PROMPTS[kind]].schema;
-
-/** Ordem de geração dos documentos. Fonte: deck/.../ArtifactEngineAdapter.ts e sofia-engine/.../ArtifactEngineAdapter.ts */
-export const DOCUMENT_STEPS: DocumentStep[] = DOCUMENT_KIND_VALUES.map((kind, i) => {
-  const before: DocumentInput[] = ["prompt", ...DOCUMENT_KIND_VALUES.slice(0, i)];
-  return { kind, promptRef: DOCUMENT_PROMPTS[kind], accumulated: before, previous: before.slice(-1) };
-});
-
-export const DOCUMENT_KINDS = DOCUMENT_STEPS.map((s) => s.kind);
-
-const EPICS_STEP = {
-  promptRef: "sofia:starter:epic-map",
-  accumulated: ["prompt", ...DOCUMENT_KINDS] as DocumentInput[],
-  previous: ["expandedPrompt"] as DocumentInput[],
-};
-
-type EpicInput = "description" | "features" | "bdd";
-
-const USER_STORIES_STEP = {
-  promptRef: "sofia:starter:user-stories",
-  accumulated: ["description", "features", "bdd"] as EpicInput[],
-  previous: ["description"] as EpicInput[],
-};
-
-const BDD_STEP = {
-  promptRef: "sofia:starter:map-bdd",
-  accumulated: ["description", "features"] as EpicInput[],
-  previous: ["description"] as EpicInput[],
-};
 
 /** O que pedir ao modelo: o prompt, a tool e o formato da saída. */
 export interface ArtifactSpec {
@@ -95,52 +48,169 @@ export interface StepDefinition extends ArtifactSpec {
   usesPrevious?: string[];
 }
 
-/** Um passo executável do pipeline. Sem `epicId`, é do projeto: se falhar, o pipeline para. */
-export interface Step extends ArtifactSpec {
-  kind: ArtifactKind;
+const DOCUMENT_PROMPTS: Record<DocumentKind, keyof typeof OUTPUTS> = {
+  expandedPrompt: "sofia:starter:expand-prompt",
+  requirementDocument: "sofia:starter:requirement-document",
+  projectPlan: "sofia:starter:project-plan",
+  projectScope: "sofia:starter:project-scope",
+  projectArchitecture: "sofia:starter:project-architecture",
+};
+
+type DefaultStep = Omit<StepDefinition, "promptRef" | "name" | "description" | "schema"> & {
+  promptRef: keyof typeof OUTPUTS;
+};
+
+const defaultStep = (step: DefaultStep): StepDefinition => ({ ...step, ...OUTPUTS[step.promptRef] });
+
+/** Os passos do pacote, na ordem de geração. */
+export const DEFAULT_STEPS: StepDefinition[] = [
+  // Ordem dos documentos: a de deck/.../ArtifactEngineAdapter.ts e sofia-engine/.../ArtifactEngineAdapter.ts
+  ...DOCUMENT_KIND_VALUES.map((kind, i) =>
+    defaultStep({
+      kind,
+      scope: "project",
+      promptRef: DOCUMENT_PROMPTS[kind],
+      uses: ["prompt", ...DOCUMENT_KIND_VALUES.slice(0, i)],
+      ...(kind === "expandedPrompt" ? { keyList: "features" } : {}),
+    }),
+  ),
+  defaultStep({
+    kind: "epics",
+    scope: "project",
+    promptRef: "sofia:starter:epic-map",
+    uses: ["prompt", ...DOCUMENT_KIND_VALUES],
+    usesPrevious: ["expandedPrompt"],
+    keyList: "epics",
+  }),
+  // O BDD vem antes das histórias, que o usam como contexto.
+  defaultStep({
+    kind: "bdd",
+    scope: "epic",
+    promptRef: "sofia:starter:map-bdd",
+    uses: ["description", "features"],
+    usesPrevious: ["description"],
+  }),
+  defaultStep({
+    kind: "userStories",
+    scope: "epic",
+    promptRef: "sofia:starter:user-stories",
+    uses: ["description", "features", "bdd"],
+    usesPrevious: ["description"],
+  }),
+];
+
+/** O que entra no contexto do passo no modo dado. */
+export const inputsOf = ({ uses, usesPrevious }: StepDefinition, mode: ContextMode) =>
+  mode === "accumulated" ? uses : (usesPrevious ?? uses.slice(-1));
+
+const isDocumentKind = (kind: string): kind is DocumentKind =>
+  (DOCUMENT_KIND_VALUES as readonly string[]).includes(kind);
+
+const DOCUMENT_DEFINITIONS = DEFAULT_STEPS.filter((step) => isDocumentKind(step.kind));
+
+export const DOCUMENT_STEPS = DOCUMENT_DEFINITIONS.map((step) => ({
+  kind: step.kind as DocumentKind,
+  promptRef: step.promptRef,
+  accumulated: inputsOf(step, "accumulated"),
+  previous: inputsOf(step, "previous"),
+}));
+
+export const DOCUMENT_KINDS = DOCUMENT_STEPS.map((s) => s.kind);
+
+export const documentSchema = (kind: DocumentKind): z.ZodType =>
+  DOCUMENT_DEFINITIONS.find((step) => step.kind === kind)!.schema;
+
+/** Um passo ligado a um projeto (e a um épico, nos passos por épico). */
+export interface Step<D extends StepDefinition = StepDefinition> {
+  definition: D;
   epicId?: string;
-  statuses: Partial<Record<ArtifactKind, AIStatus>>;
+  status: () => AIStatus | undefined;
+  send: (event: StepEvent) => void;
   context: (mode: ContextMode) => string;
   save: (value: unknown) => void;
+  /** Volta o passo para PENDING e apaga o resultado. */
+  clear: () => void;
 }
 
-export const stepKey = ({ kind, epicId }: Step) => (epicId ? `${kind}:${epicId}` : kind);
+export const stepKey = ({ definition, epicId }: Step) => (epicId ? `${definition.kind}:${epicId}` : definition.kind);
+
+const asText = (value: unknown) => (typeof value === "object" && value !== null ? JSON.stringify(value) : value);
 
 function contextPart(value: unknown): unknown {
-  if (Array.isArray(value)) return value.join("\n");
-  if (typeof value === "object" && value !== null) return JSON.stringify(value);
-  return value;
+  return Array.isArray(value) ? value.map(asText).join("\n") : asText(value);
 }
 
 export function joinContext(parts: unknown[]): string {
   return parts.map(contextPart).filter(Boolean).join("\n\n");
 }
 
-const output = (promptRef: string) => OUTPUTS[promptRef as keyof typeof OUTPUTS];
+/** Onde um passo guarda o status e o resultado. */
+interface Slot {
+  status: () => AIStatus | undefined;
+  setStatus: (status: AIStatus) => void;
+  /** O resultado, como entra no contexto de outro passo. */
+  content: () => unknown;
+  save: (value: unknown) => void;
+  erase: () => void;
+}
 
-function projectStep(
-  state: PipelineState,
-  kind: DocumentKind | "epics",
-  def: Pick<DocumentStep, "promptRef" | "accumulated" | "previous">,
-  save: Step["save"],
-): Step {
+type Statuses = Record<string, AIStatus | undefined>;
+
+const statusIn = (statuses: Statuses, kind: string) => ({
+  status: () => statuses[kind],
+  setStatus: (status: AIStatus) => {
+    statuses[kind] = status;
+  },
+});
+
+function documentSlot(state: PipelineState, kind: DocumentKind): Slot {
+  const documents = state.documents as Record<string, unknown>;
   return {
-    kind,
-    statuses: state.status,
-    promptRef: def.promptRef,
-    ...output(def.promptRef),
-    context: (mode) => joinContext(def[mode].map((k) => (k === "prompt" ? state.prompt : state.documents[k]))),
-    save,
+    ...statusIn(state.status as Statuses, kind),
+    content: () => documents[kind],
+    save: (value) => {
+      documents[kind] = value;
+    },
+    erase: () => delete documents[kind],
   };
 }
 
-function saveEpics(state: PipelineState, value: EpicList) {
-  state.epics = value.epics.map<Epic>((e) => ({
-    id: crypto.randomUUID(),
-    ...e,
-    userStories: [],
-    status: {},
-  }));
+function describeEpic({ name, description, features, userStories }: Epic) {
+  const stories = userStories.map((story) => ({ title: story.title, description: story.description }));
+  return { name, description, features, userStories: stories };
+}
+
+function epicsSlot(state: PipelineState): Slot {
+  return {
+    ...statusIn(state.status as Statuses, "epics"),
+    content: () => state.epics.map(describeEpic),
+    save: (value) => {
+      state.epics = (value as EpicList).epics.map<Epic>((e) => ({
+        id: crypto.randomUUID(),
+        ...e,
+        userStories: [],
+        status: {},
+      }));
+    },
+    erase: () => {
+      // Os épicos somem, e os erros deles também.
+      for (const key of Object.keys(state.errors)) {
+        if (state.epics.some((epic) => key.endsWith(`:${epic.id}`))) delete state.errors[key];
+      }
+      state.epics = [];
+    },
+  };
+}
+
+function bddSlot(epic: Epic): Slot {
+  return {
+    ...statusIn(epic.status, "bdd"),
+    content: () => epic.bdd,
+    save: (value) => {
+      epic.bdd = value as Bdd;
+    },
+    erase: () => delete epic.bdd,
+  };
 }
 
 function readStories(value: StoryList): UserStory[] {
@@ -151,34 +221,78 @@ function readStories(value: StoryList): UserStory[] {
   }));
 }
 
-function epicStep(epic: Epic, kind: "bdd" | "userStories"): Step {
-  const def = kind === "bdd" ? BDD_STEP : USER_STORIES_STEP;
+function userStoriesSlot(epic: Epic): Slot {
   return {
-    kind,
-    epicId: epic.id,
-    statuses: epic.status,
-    promptRef: def.promptRef,
-    ...output(def.promptRef),
-    context: (mode) => joinContext(def[mode].map((k) => epic[k])),
+    ...statusIn(epic.status, "userStories"),
+    content: () => epic.userStories.map(({ id: _id, originalId: _originalId, ...story }) => story),
     save: (value) => {
-      if (kind === "bdd") epic.bdd = value as Bdd;
-      else epic.userStories = readStories(value as StoryList);
+      epic.userStories = readStories(value as StoryList);
+    },
+    erase: () => {
+      epic.userStories = [];
     },
   };
 }
 
+/** Passos criados pelo app. */
+function extraSlot(owner: PipelineState | Epic, kind: string): Slot {
+  const entry = () => ((owner.extras ??= {})[kind] ??= { status: "PENDING" });
+  return {
+    status: () => owner.extras?.[kind]?.status,
+    setStatus: (status) => {
+      entry().status = status;
+    },
+    content: () => owner.extras?.[kind]?.content,
+    save: (value) => {
+      entry().content = value;
+    },
+    erase: () => delete owner.extras?.[kind]?.content,
+  };
+}
+
+function projectSlot(state: PipelineState, kind: string): Slot {
+  if (kind === "epics") return epicsSlot(state);
+  return isDocumentKind(kind) ? documentSlot(state, kind) : extraSlot(state, kind);
+}
+
+function epicSlot(epic: Epic, kind: string): Slot {
+  if (kind === "bdd") return bddSlot(epic);
+  return kind === "userStories" ? userStoriesSlot(epic) : extraSlot(epic, kind);
+}
+
+/** O valor de um item de `uses`: primeiro o que é do épico, depois o que é do projeto. */
+function inputValue(state: PipelineState, definitions: readonly StepDefinition[], input: string, epic?: Epic) {
+  if (epic) {
+    if (input === "name" || input === "description" || input === "features") return epic[input];
+    if (definitions.some((d) => d.scope === "epic" && d.kind === input)) return epicSlot(epic, input).content();
+  }
+  return input === "prompt" ? state.prompt : projectSlot(state, input).content();
+}
+
 /**
- * Todos os passos, na ordem de execução. Os de épico só aparecem depois que os épicos existem.
- * Todo o BDD vem antes das histórias, porque as histórias usam o BDD como contexto.
+ * Todos os passos ligados ao projeto, na ordem das definições; os por épico, um para cada épico.
+ * Os de épico só aparecem depois que os épicos existem.
  */
-export function listSteps(state: PipelineState): Step[] {
-  const documents = DOCUMENT_STEPS.map((def) =>
-    projectStep(state, def.kind, def, (v) => ((state.documents as Record<string, unknown>)[def.kind] = v)),
+export function listSteps<D extends StepDefinition>(state: PipelineState, definitions: readonly D[]): Step<D>[] {
+  const bind = (definition: D, slot: Slot, epic?: Epic): Step<D> => {
+    const send = (event: StepEvent) => slot.setStatus(transition(slot.status(), event));
+    return {
+      definition,
+      epicId: epic?.id,
+      status: slot.status,
+      send,
+      context: (mode) =>
+        joinContext(inputsOf(definition, mode).map((input) => inputValue(state, definitions, input, epic))),
+      save: slot.save,
+      clear: () => {
+        send("RESET");
+        slot.erase();
+      },
+    };
+  };
+  return definitions.flatMap((definition) =>
+    definition.scope === "epic"
+      ? state.epics.map((epic) => bind(definition, epicSlot(epic, definition.kind), epic))
+      : [bind(definition, projectSlot(state, definition.kind))],
   );
-  return [
-    ...documents,
-    projectStep(state, "epics", EPICS_STEP, (v) => saveEpics(state, v as EpicList)),
-    ...state.epics.map((e) => epicStep(e, "bdd")),
-    ...state.epics.map((e) => epicStep(e, "userStories")),
-  ];
 }

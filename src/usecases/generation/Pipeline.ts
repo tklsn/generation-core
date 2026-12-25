@@ -1,6 +1,14 @@
 import { type IncompleteResponseError, MissingModelError } from "../../domain/errors.js";
-import { transition, type StepEvent } from "../../domain/generation/machine.js";
-import { type ContextMode, joinContext, listSteps, type Step, stepKey } from "../../domain/generation/steps.js";
+import type { StepEvent } from "../../domain/generation/machine.js";
+import {
+  type ContextMode,
+  DEFAULT_STEPS,
+  inputsOf,
+  joinContext,
+  listSteps,
+  type Step,
+  stepKey,
+} from "../../domain/generation/steps.js";
 import type { ArtifactKind, PipelineState } from "../../domain/generation/types.js";
 import type { PromptCatalog } from "../../ports/generation/PromptCatalog.js";
 import type { Provider } from "../../ports/generation/Provider.js";
@@ -8,7 +16,7 @@ import { UseCase } from "../UseCase.js";
 import { addUsage, attemptUntilDone, type RetryOptions, safely } from "./attempts.js";
 import { generateByField } from "./generators/compact.js";
 import { generateStructured } from "./generators/structured.js";
-import { resetDocumentsFrom, resetEpicArtifact, resetEpics } from "./state.js";
+import { resetStep } from "./state.js";
 
 export interface PipelineOptions extends RetryOptions {
   provider: Provider;
@@ -41,7 +49,7 @@ export interface PipelineOptions extends RetryOptions {
 
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-const isDone = (step: Step) => step.statuses[step.kind] === "SUCCESS";
+const isDone = (step: Step) => step.status() === "SUCCESS";
 
 class RunPipeline extends UseCase<PipelineState, PipelineState> {
   private readonly contextMode: ContextMode;
@@ -61,15 +69,15 @@ class RunPipeline extends UseCase<PipelineState, PipelineState> {
     }
 
     // Erro de um passo já em SUCCESS é resíduo.
-    for (const step of listSteps(state)) {
+    for (const step of listSteps(state, DEFAULT_STEPS)) {
       if (isDone(step)) delete state.errors[stepKey(step)];
     }
 
     const tried = new Set<string>();
     // A lista é refeita a cada busca: os passos por épico nascem durante a execução.
     const takeNext = (scope: "project" | "epic") => {
-      const step = listSteps(state).find(
-        (s) => (s.epicId ? "epic" : "project") === scope && !isDone(s) && !tried.has(stepKey(s)),
+      const step = listSteps(state, DEFAULT_STEPS).find(
+        (s) => s.definition.scope === scope && !isDone(s) && !tried.has(stepKey(s)),
       );
       if (step) tried.add(stepKey(step));
       return step;
@@ -90,19 +98,27 @@ class RunPipeline extends UseCase<PipelineState, PipelineState> {
     concurrency: number,
     takeNext: () => Step | undefined,
   ) {
-    const bddRuns = new Map<string, Promise<boolean>>();
+    const runs = new Map<string, Promise<boolean>>();
     let failed = false;
     const stopped = () => failed || this.options.signal?.aborted;
 
+    /** Espera os passos do mesmo épico que este cita. Sem um que entraria no contexto, fica para a próxima. */
+    const runWhenReady = async (step: Step) => {
+      const { uses, usesPrevious = [] } = step.definition;
+      const needed = inputsOf(step.definition, this.contextMode);
+      let ready = true;
+      for (const kind of [...uses, ...usesPrevious]) {
+        const run = runs.get(`${kind}:${step.epicId}`);
+        if (run && !(await run) && needed.includes(kind)) ready = false;
+      }
+      return ready && !stopped() && this.runStep(state, step, model);
+    };
+
     const worker = async () => {
       for (let step = takeNext(); step && !stopped(); step = takeNext()) {
-        if (step.kind === "userStories") {
-          const hasBdd = (await bddRuns.get(step.epicId!)) !== false;
-          // Histórias que usam o BDD como contexto ficam para a próxima execução, junto com ele.
-          if (stopped() || (!hasBdd && this.contextMode === "accumulated")) continue;
-        }
-        const run = this.runStep(state, step, model);
-        if (step.kind === "bdd") bddRuns.set(step.epicId!, run);
+        // Registrado antes de qualquer espera, para quem depende deste passo encontrá-lo.
+        const run = runWhenReady(step);
+        runs.set(stepKey(step), run);
         await run;
       }
     };
@@ -124,7 +140,7 @@ class RunPipeline extends UseCase<PipelineState, PipelineState> {
     const { maxRetries, retryDelayMs, onError, onChange, signal } = this.options;
     const key = stepKey(step);
     const send = (event: StepEvent) => {
-      step.statuses[step.kind] = transition(step.statuses[step.kind], event);
+      step.send(event);
       onChange?.(state);
     };
 
@@ -153,7 +169,7 @@ class RunPipeline extends UseCase<PipelineState, PipelineState> {
     const { profile, extraContext, provider, prompts, onProgress, signal } = this.options;
     const generate = profile === "compact" ? generateByField : generateStructured;
     return generate({
-      artifact: step,
+      artifact: step.definition,
       context: joinContext([step.context(this.contextMode), extraContext?.trim()]),
       language: state.language,
       model,
@@ -165,7 +181,9 @@ class RunPipeline extends UseCase<PipelineState, PipelineState> {
         state.usage = addUsage(state.usage, usage);
       },
       onProgress: (partial) =>
-        safely("onProgress", { projectId: state.id }, () => onProgress?.(step.kind, partial, step.epicId)),
+        safely("onProgress", { projectId: state.id }, () =>
+          onProgress?.(step.definition.kind as ArtifactKind, partial, step.epicId),
+        ),
     });
   }
 }
@@ -183,11 +201,7 @@ class RetryArtifact extends UseCase<RetryInput, PipelineState> {
   }
 
   async execute({ state, kind, epicId }: RetryInput): Promise<PipelineState> {
-    if (kind === "userStories" || kind === "bdd") resetEpicArtifact(state, kind, epicId);
-    else {
-      if (kind !== "epics") resetDocumentsFrom(state, kind);
-      resetEpics(state);
-    }
+    resetStep(state, DEFAULT_STEPS, kind, epicId);
     this.options.onChange?.(state);
     return new RunPipeline(this.options).execute(state);
   }

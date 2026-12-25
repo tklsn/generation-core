@@ -1,7 +1,6 @@
 import { EpicNotFoundError } from "../../domain/errors.js";
-import { transition } from "../../domain/generation/machine.js";
-import { DOCUMENT_KINDS, listSteps, stepKey } from "../../domain/generation/steps.js";
-import type { DocumentKind, PipelineState } from "../../domain/generation/types.js";
+import { listSteps, type StepDefinition } from "../../domain/generation/steps.js";
+import type { PipelineState } from "../../domain/generation/types.js";
 
 export const DEFAULT_LANGUAGE = "pt-BR";
 
@@ -30,26 +29,19 @@ export function createState(input: CreateStateInput): PipelineState {
   };
 }
 
-export function resetEpicArtifact(state: PipelineState, kind: "userStories" | "bdd", epicId?: string) {
-  if (epicId && !state.epics.some((epic) => epic.id === epicId)) throw new EpicNotFoundError(epicId);
-  for (const epic of state.epics) {
-    if (epicId && epic.id !== epicId) continue;
-    epic.status[kind] = transition(epic.status[kind], "RESET");
-    if (kind === "bdd") delete epic.bdd;
-    else epic.userStories = [];
+/**
+ * Apaga o que precisa ser refeito. Passo de projeto: ele e os de projeto seguintes. Passo por épico: só ele,
+ * no épico `epicId` ou em todos.
+ */
+export function resetStep(state: PipelineState, definitions: readonly StepDefinition[], kind: string, epicId?: string) {
+  const steps = listSteps(state, definitions);
+  if (definitions.some((d) => d.kind === kind && d.scope === "epic")) {
+    if (epicId && !state.epics.some((epic) => epic.id === epicId)) throw new EpicNotFoundError(epicId);
+    const chosen = steps.filter((s) => s.definition.kind === kind && (!epicId || s.epicId === epicId));
+    for (const step of chosen) step.clear();
+    return;
   }
-}
-
-export function resetDocumentsFrom(state: PipelineState, first: DocumentKind) {
-  for (const kind of DOCUMENT_KINDS.slice(DOCUMENT_KINDS.indexOf(first))) {
-    state.status[kind] = transition(state.status[kind], "RESET");
-    delete state.documents[kind];
-  }
-}
-
-export function resetEpics(state: PipelineState) {
-  // Os épicos somem, e os erros deles também.
-  for (const step of listSteps(state)) if (step.epicId) delete state.errors[stepKey(step)];
-  state.status.epics = transition(state.status.epics, "RESET");
-  state.epics = [];
+  const projectSteps = steps.filter((s) => !s.epicId);
+  const first = projectSteps.findIndex((s) => s.definition.kind === kind);
+  for (const step of projectSteps.slice(first)) step.clear();
 }
