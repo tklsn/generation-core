@@ -1,8 +1,8 @@
 import type { z } from "zod";
 import { PromptLocaleNotAvailableError, PromptNotFoundError } from "../domain/errors.js";
 import { OUTPUTS } from "../domain/generation/schemas.js";
-import type { FunctionDefinition, PromptLocale } from "../domain/generation/types.js";
-import type { PromptCatalog, PromptTemplate } from "../ports/generation/PromptCatalog.js";
+import type { FunctionDefinition, PromptLocale, PromptTemplate } from "../domain/generation/types.js";
+import type { PromptCatalog } from "../ports/generation/PromptCatalog.js";
 import { toolFor } from "../ports/generation/structured.js";
 import { prompts as v1 } from "./v1/pt-BR/prompts.js";
 import { prompts as v2 } from "./v2/pt-BR/prompts.js";

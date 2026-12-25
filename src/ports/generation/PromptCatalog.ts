@@ -1,10 +1,4 @@
-import type { PromptLocale } from "../../domain/generation/types.js";
-
-/** Texto de um prompt: `%{nome}%` é trocado pelos parâmetros; `loop`, se houver, vem depois do `header`. */
-export interface PromptTemplate {
-  header: string;
-  loop?: string[];
-}
+import type { PromptLocale, PromptTemplate } from "../../domain/generation/types.js";
 
 /**
  * De onde vêm os prompts. O pacote traz os seus (`v2Catalog`); um app pode passar o próprio catálogo,

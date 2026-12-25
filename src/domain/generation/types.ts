@@ -22,13 +22,19 @@ export interface ChatMessage {
 export const AI_STATUSES = ["PENDING", "SKIPPED", "DOING", "SUCCESS", "FAILURE"] as const;
 export type AIStatus = (typeof AI_STATUSES)[number];
 
+/** Texto de um prompt: `%{nome}%` é trocado pelos parâmetros; `loop`, se houver, vem depois do `header`. */
+export interface PromptTemplate {
+  header: string;
+  loop?: string[];
+}
+
 export interface PromptEntry {
   parameters: Record<string, { type: string }>;
-  prompts: { header: string; loop?: string[] };
+  prompts: PromptTemplate;
 }
 
 /** Idioma dos próprios prompts. D6: os do pacote só existem em pt-BR. */
-export type PromptLocale = "pt-BR" | "en-US";
+export type PromptLocale = "pt-BR" | "en-US" | (string & {});
 
 export const DOCUMENT_KIND_VALUES = [
   "expandedPrompt",
@@ -67,6 +73,12 @@ export interface UserStory {
   progress?: StoryProgress;
 }
 
+/** Resultado de um passo criado pelo app. Sem `content`, o passo ainda não terminou. */
+export interface ExtraArtifact {
+  status: AIStatus;
+  content?: unknown;
+}
+
 export interface Epic {
   id: string;
   originalId?: string;
@@ -77,6 +89,8 @@ export interface Epic {
   userStories: UserStory[];
   status: { userStories?: AIStatus; bdd?: AIStatus };
   priorities?: EpicPriority[];
+  /** Passos por épico criados pelo app, pelo `kind`. */
+  extras?: Record<string, ExtraArtifact>;
 }
 
 export interface Usage {
@@ -102,6 +116,8 @@ export interface PipelineState {
   usage?: Usage;
   documents: Documents;
   epics: Epic[];
+  /** Passos do projeto criados pelo app, pelo `kind`. */
+  extras?: Record<string, ExtraArtifact>;
   /** Decisões, premissas e riscos. O pipeline não os lê; só acompanham o projeto (ver `extraContext`). */
   support?: DecisionSupport;
   source?: ProjectSource;

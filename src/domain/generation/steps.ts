@@ -1,4 +1,5 @@
 import type { z } from "zod";
+import type { OutputIssue } from "../errors.js";
 import { type Bdd, type EpicList, OUTPUTS, type StoryList } from "./schemas.js";
 import {
   type AIStatus,
@@ -7,6 +8,7 @@ import {
   type DocumentKind,
   type Epic,
   type PipelineState,
+  type PromptTemplate,
   type UserStory,
 } from "./types.js";
 
@@ -70,6 +72,27 @@ export interface ArtifactSpec {
   name: string;
   description: string;
   schema: z.ZodType;
+  /** Texto do prompt, para quem não usa um catálogo. O catálogo do app, se tiver a chave `promptRef`, vale mais. */
+  prompt?: PromptTemplate;
+  /** Regra do app sobre o artefato inteiro, já no formato do `schema`. Devolve os problemas; vazio aceita. */
+  check?(value: any): OutputIssue[];
+  /** Lista que o perfil "compact" confere com uma segunda pergunta. */
+  keyList?: string;
+}
+
+/** Um passo do pipeline, antes de ser ligado a um projeto. */
+export interface StepDefinition extends ArtifactSpec {
+  /** Nome do passo: chave do resultado, do status e dos erros. */
+  kind: string;
+  /** "project" roda uma vez; "epic", uma vez por épico. */
+  scope: "project" | "epic";
+  /**
+   * O que entra no contexto, na ordem: `prompt`, o `kind` de passos anteriores e, nos passos por épico,
+   * também `name`, `description` e `features` do épico.
+   */
+  uses: string[];
+  /** O mesmo, para `contextMode: "previous"`. Padrão: só o último de `uses`. */
+  usesPrevious?: string[];
 }
 
 /** Um passo executável do pipeline. Sem `epicId`, é do projeto: se falhar, o pipeline para. */

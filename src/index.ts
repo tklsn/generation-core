@@ -20,7 +20,7 @@ export {
   v1Catalog,
   v2Catalog,
 } from "./prompts/index.js";
-export type { PromptCatalog, PromptTemplate } from "./ports/generation/PromptCatalog.js";
+export type { PromptCatalog } from "./ports/generation/PromptCatalog.js";
 export { generateArtifact } from "./usecases/generation/generateArtifact.js";
 export type { ArtifactRequest, ArtifactResult } from "./usecases/generation/generateArtifact.js";
 export { DOCUMENT_KINDS, DOCUMENT_STEPS } from "./domain/generation/steps.js";

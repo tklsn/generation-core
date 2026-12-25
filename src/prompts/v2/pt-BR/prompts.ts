@@ -1,4 +1,4 @@
-import type { PromptTemplate } from "../../../ports/generation/PromptCatalog.js";
+import type { PromptTemplate } from "../../../domain/generation/types.js";
 
 /** Mudou o texto? Crie uma versão nova: os apps veem em `PROMPTS_VERSION` que o resultado pode mudar. */
 export const prompts: Record<string, PromptTemplate> = {
