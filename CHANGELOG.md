@@ -1,6 +1,23 @@
 # Changelog
 
 
+## v0.5.3
+
+[compare changes](https://github.com/tklsn/generation-core/compare/v0.5.2...v0.5.3)
+
+### 🚀 Enhancements
+
+- Cancelamento da geração por signal, histórias esperam o BDD e épico inexistente vira erro ([f48d0fb](https://github.com/tklsn/generation-core/commit/f48d0fb))
+- **prompts:** Versão v2 dos prompts ([d7c3f2d](https://github.com/tklsn/generation-core/commit/d7c3f2d))
+
+### 💅 Refactors
+
+- Casos de uso herdam de UseCase e o detector de lixo sai do json.ts ([3a293a3](https://github.com/tklsn/generation-core/commit/3a293a3))
+
+### ❤️ Contributors
+
+- Sidney Alex
+
 ## v0.5.2
 
 [compare changes](https://github.com/tklsn/generation-core/compare/v0.5.1...v0.5.2)
