@@ -1,5 +1,7 @@
 import type { OutputIssue } from "./domain/errors.js";
-import type { TextFilter } from "./usecases/generation/generators/types.js";
+
+/** Regra do app para cada texto da resposta. Devolve o motivo da recusa, ou `undefined` para aceitar. */
+export type TextFilter = (text: string) => string | undefined;
 
 // Modelos pequenos copiam o molde do prompt ("<condição>") ou entram em loop ("usaremos", "usaremos"...).
 const IN_BRACKETS = /^\s*(<[^>]*>|\[[^\]]*\]|\{[^}]*\}|\([^)]*\))\s*[.:]?\s*$/;

@@ -1,9 +1,8 @@
 import * as z from "zod";
 import { IncompleteResponseError, type OutputIssue } from "../../domain/errors.js";
 import type { ArtifactSpec } from "../../domain/generation/steps.js";
-import { dropCopies, findJunk } from "../../junk.js";
+import { dropCopies, findJunk, type TextFilter } from "../../junk.js";
 import { invalidResponse, issuesOf } from "../../ports/generation/structured.js";
-import type { TextFilter } from "./generators/types.js";
 
 const MAX_REPAIR_ROUNDS = 3;
 

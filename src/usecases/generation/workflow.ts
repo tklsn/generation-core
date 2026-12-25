@@ -2,6 +2,7 @@ import type { z } from "zod";
 import { type OutputIssue, WorkflowError } from "../../domain/errors.js";
 import { DEFAULT_STEPS, EPIC_FIELDS, type StepDefinition } from "../../domain/generation/steps.js";
 import type { Provider } from "../../ports/generation/Provider.js";
+import { toolName } from "./generateArtifact.js";
 import type { Profile } from "./generators/types.js";
 
 export interface WorkflowStep extends StepDefinition {
@@ -155,7 +156,7 @@ export class Workflow {
     const added: WorkflowStep = {
       ...step,
       promptRef: step.promptRef ?? step.kind,
-      name: step.name ?? step.kind.replace(/[^a-zA-Z0-9_]/g, "_"),
+      name: step.name ?? toolName(step.kind),
       description: step.description ?? "",
     };
     const steps = [...this.steps];

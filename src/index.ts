@@ -21,16 +21,11 @@ export {
   v2Catalog,
 } from "./prompts/index.js";
 export type { PromptCatalog } from "./ports/generation/PromptCatalog.js";
+export type { TextFilter } from "./junk.js";
 export { DEFAULT_TEXTS } from "./prompts/texts.js";
 export type { Texts } from "./prompts/texts.js";
 export { askModel, generateFrom } from "./usecases/generation/generators/structured.js";
-export type {
-  Generation,
-  GenerationSettings,
-  Generator,
-  Profile,
-  TextFilter,
-} from "./usecases/generation/generators/types.js";
+export type { Generation, GenerationSettings, Generator, Profile } from "./usecases/generation/generators/types.js";
 export { generateArtifact } from "./usecases/generation/generateArtifact.js";
 export type { ArtifactRequest, ArtifactResult } from "./usecases/generation/generateArtifact.js";
 export { DOCUMENT_KINDS, DOCUMENT_STEPS } from "./domain/generation/steps.js";

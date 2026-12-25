@@ -1,4 +1,4 @@
-import { type IncompleteResponseError, MissingModelError, PromptNotFoundError } from "../../domain/errors.js";
+import { type IncompleteResponseError, MissingModelError } from "../../domain/errors.js";
 import type { StepEvent } from "../../domain/generation/machine.js";
 import {
   type ContextMode,
@@ -11,12 +11,11 @@ import {
 import type { PipelineState } from "../../domain/generation/types.js";
 import type { PromptCatalog } from "../../ports/generation/PromptCatalog.js";
 import type { Provider } from "../../ports/generation/Provider.js";
-import { v2Catalog } from "../../prompts/index.js";
+import { requirePrompt } from "../../prompts/index.js";
 import { UseCase } from "../UseCase.js";
 import { addUsage, attemptUntilDone, type RetryOptions, safely } from "./attempts.js";
-import { generateByField } from "./generators/compact.js";
-import { generateStructured } from "./generators/structured.js";
-import type { GenerationSettings, Generator, Profile } from "./generators/types.js";
+import { generatorFor } from "./generators/profile.js";
+import type { GenerationSettings, Profile } from "./generators/types.js";
 import { resetStep } from "./state.js";
 import { defaultWorkflow, type Workflow, type WorkflowStep } from "./workflow.js";
 
@@ -51,11 +50,6 @@ export interface PipelineOptions extends RetryOptions, GenerationSettings {
   onChange?: (state: PipelineState) => void;
 }
 
-const GENERATORS: Record<"default" | "compact", Generator> = {
-  default: generateStructured,
-  compact: generateByField,
-};
-
 /** Passos de projeto, depois os por épico, depois os de projeto que vêm depois deles. */
 type Phase = "before" | "epic" | "after";
 
@@ -63,12 +57,11 @@ const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 const isDone = (step: Step) => step.status() === "SUCCESS";
 
-/** Passo sem prompt é erro de montagem: aparece antes de qualquer chamada ao modelo. */
-function assertPrompts(steps: readonly WorkflowStep[], { prompts, locale }: PipelineOptions) {
-  const missing = steps.find(
-    (step) => !step.prompt && !prompts?.get(step.promptRef, locale) && !v2Catalog.get(step.promptRef),
-  );
-  if (missing) throw new PromptNotFoundError(missing.promptRef);
+/** Passo sem prompt é erro de montagem: aparece antes de qualquer chamada. Gerador do app pode não usar prompt. */
+function requirePrompts(steps: readonly WorkflowStep[], { prompts, locale, profile }: PipelineOptions) {
+  for (const step of steps) {
+    if (typeof (step.profile ?? profile) !== "function") requirePrompt(step, locale, prompts);
+  }
 }
 
 class RunPipeline extends UseCase<PipelineState, PipelineState> {
@@ -85,7 +78,7 @@ class RunPipeline extends UseCase<PipelineState, PipelineState> {
     if (!Number.isInteger(concurrency) || concurrency < 1) {
       throw new RangeError("`concurrency` deve ser um número inteiro a partir de 1.");
     }
-    assertPrompts(this.definitions, this.options);
+    requirePrompts(this.definitions, this.options);
 
     // Erro de um passo já em SUCCESS é resíduo.
     for (const step of listSteps(state, this.definitions)) {
@@ -120,8 +113,8 @@ class RunPipeline extends UseCase<PipelineState, PipelineState> {
     return definition.model ?? this.options.model ?? state.model;
   }
 
-  private profileOf(definition: WorkflowStep): Profile {
-    return definition.profile ?? this.options.profile ?? "default";
+  private profileOf(definition: WorkflowStep): Profile | undefined {
+    return definition.profile ?? this.options.profile;
   }
 
   // Todos os artefatos anteriores juntos enchem o contexto de um modelo local.
@@ -213,9 +206,7 @@ class RunPipeline extends UseCase<PipelineState, PipelineState> {
   private generate(state: PipelineState, step: Step<WorkflowStep>, feedback?: IncompleteResponseError) {
     const { definition, epicId } = step;
     const { extraContext, prompts, filters, texts, locale, signal } = this.options;
-    const profile = this.profileOf(definition);
-    const generate = typeof profile === "function" ? profile : GENERATORS[profile];
-    return generate({
+    return generatorFor(this.profileOf(definition))({
       artifact: definition,
       context: joinContext([step.context(this.contextModeOf(definition)), extraContext?.trim()]),
       language: state.language,
@@ -253,7 +244,7 @@ class RetryArtifact extends UseCase<RetryInput, PipelineState> {
   async execute({ state, kind, epicId }: RetryInput): Promise<PipelineState> {
     const { steps } = this.options.workflow ?? defaultWorkflow;
     // Antes de apagar: sem o prompt, não há como refazer.
-    assertPrompts(steps, this.options);
+    requirePrompts(steps, this.options);
     resetStep(state, steps, kind, epicId);
     this.options.onChange?.(state);
     return new RunPipeline(this.options).execute(state);
