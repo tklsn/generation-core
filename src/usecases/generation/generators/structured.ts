@@ -60,7 +60,7 @@ export const generateFrom =
   async (generation) => {
     const header = promptOf(generation);
     return repair(
-      generation.artifact.schema,
+      generation.artifact,
       await createDraft(header, generation),
       async (sub, path, current, issues) => {
         const fixed = await askModel(
@@ -80,6 +80,7 @@ export const generateFrom =
         );
         return fixed.value;
       },
+      generation.filters,
     );
   };
 
