@@ -15,7 +15,7 @@ import {
   type PipelineState,
 } from "../src/index.js";
 import { BddSchema } from "../src/index.js";
-import { fastOpts, stepOrRepair, validFor } from "./helpers.js";
+import { fastOpts, httpError, stepOrRepair, validFor } from "./helpers.js";
 
 /** O que o Dexie guarda: documentos e BDD como string JSON, texto parcial no mesmo campo enquanto gera. */
 interface Row {
@@ -124,8 +124,7 @@ describe("fluxo do deck: gerar, persistir, falhar, retomar, exportar", () => {
   it("falha no meio, a tela mostra o erro; trocar de provedor retoma sem refazer o que já deu certo", async () => {
     const db = makeDb(seed());
     const broken = new MockProvider((call) => {
-      if (stepOrRepair(call, "generate_project_scope_section"))
-        throw Object.assign(new Error("sem crédito"), { status: 402 });
+      if (stepOrRepair(call, "generate_project_scope_section")) throw httpError(402, "sem crédito");
       return validFor(call);
     });
     const first = await db.generate(fastOpts(broken));

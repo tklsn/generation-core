@@ -1,19 +1,13 @@
 import { type IncompleteResponseError, MissingModelError } from "../../domain/errors.js";
 import { transition, type StepEvent } from "../../domain/generation/machine.js";
-import {
-  type ContextMode,
-  DOCUMENT_KINDS,
-  joinContext,
-  listSteps,
-  type Step,
-  stepKey,
-} from "../../domain/generation/steps.js";
-import type { ArtifactKind, DocumentKind, PipelineState } from "../../domain/generation/types.js";
+import { type ContextMode, joinContext, listSteps, type Step, stepKey } from "../../domain/generation/steps.js";
+import type { ArtifactKind, PipelineState } from "../../domain/generation/types.js";
 import type { PromptCatalog } from "../../ports/generation/PromptCatalog.js";
 import type { Provider } from "../../ports/generation/Provider.js";
 import { addUsage, attemptUntilDone, type RetryOptions, safely } from "./attempts.js";
 import { generateByField } from "./generators/compact.js";
 import { generateStructured } from "./generators/structured.js";
+import { resetDocumentsFrom, resetEpicArtifact, resetEpics } from "./state.js";
 
 export interface PipelineOptions extends RetryOptions {
   provider: Provider;
@@ -44,59 +38,9 @@ export interface PipelineOptions extends RetryOptions {
   onChange?: (state: PipelineState) => void;
 }
 
-export interface CreateStateInput {
-  title: string;
-  prompt: string;
-  language?: string;
-  provider?: string;
-  model?: string;
-  id?: string;
-}
-
-export function createState(input: CreateStateInput): PipelineState {
-  return {
-    id: input.id ?? crypto.randomUUID(),
-    title: input.title,
-    prompt: input.prompt,
-    language: input.language ?? DEFAULT_LANGUAGE,
-    createdAt: new Date().toISOString(),
-    provider: input.provider,
-    model: input.model,
-    documents: {},
-    epics: [],
-    status: {},
-    errors: {},
-  };
-}
-
-export const DEFAULT_LANGUAGE = "pt-BR";
-
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 const isDone = (step: Step) => step.statuses[step.kind] === "SUCCESS";
-
-function resetEpicArtifact(state: PipelineState, kind: "userStories" | "bdd", epicId?: string) {
-  for (const epic of state.epics) {
-    if (epicId && epic.id !== epicId) continue;
-    epic.status[kind] = transition(epic.status[kind], "RESET");
-    if (kind === "bdd") delete epic.bdd;
-    else epic.userStories = [];
-  }
-}
-
-function resetDocumentsFrom(state: PipelineState, first: DocumentKind) {
-  for (const kind of DOCUMENT_KINDS.slice(DOCUMENT_KINDS.indexOf(first))) {
-    state.status[kind] = transition(state.status[kind], "RESET");
-    delete state.documents[kind];
-  }
-}
-
-function resetEpics(state: PipelineState) {
-  // Os épicos somem, e os erros deles também.
-  for (const step of listSteps(state)) if (step.epicId) delete state.errors[stepKey(step)];
-  state.status.epics = transition(state.status.epics, "RESET");
-  state.epics = [];
-}
 
 class Pipeline {
   constructor(private readonly options: PipelineOptions) {}

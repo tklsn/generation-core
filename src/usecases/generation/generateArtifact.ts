@@ -6,7 +6,7 @@ import type { Provider } from "../../ports/generation/Provider.js";
 import { v1Catalog } from "../../prompts/index.js";
 import { addUsage, attemptUntilDone, type RetryOptions, safely } from "./attempts.js";
 import { generateStructured } from "./generators/structured.js";
-import { DEFAULT_LANGUAGE } from "./Pipeline.js";
+import { DEFAULT_LANGUAGE } from "./state.js";
 
 export interface ArtifactRequest<T> extends RetryOptions {
   provider: Provider;

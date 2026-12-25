@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 import { PROMPTS_VERSION } from "../prompts/index.js";
 import { DOCUMENT_KINDS, documentSchema } from "../domain/generation/steps.js";
 import type { DocumentKind, Documents, Epic, PipelineState } from "../domain/generation/types.js";

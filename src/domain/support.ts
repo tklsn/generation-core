@@ -1,6 +1,6 @@
 // Apoio à decisão e origem do projeto: o que os apps da família trocam além do que o pipeline gera.
 // Tudo `strict`: campo desconhecido é erro, não perda silenciosa.
-import { z } from "zod";
+import * as z from "zod";
 
 export const PROJECT_APPS = ["deck", "sofia", "castor", "foz"] as const;
 export type ProjectApp = (typeof PROJECT_APPS)[number];

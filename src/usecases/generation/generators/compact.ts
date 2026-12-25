@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 import { IncompleteResponseError, ResponseTruncatedError } from "../../../domain/errors.js";
 import { chatStructured } from "../../../ports/generation/structured.js";
 import { draftOf, generateFrom, truncate } from "./structured.js";

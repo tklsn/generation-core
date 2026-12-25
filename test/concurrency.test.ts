@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createProvider, createState, type MockCall, MockProvider, runPipeline } from "../src/index.js";
-import { fastOpts, systemOf, toolName, validFor } from "./helpers.js";
+import { epic, epicsReply, fastOpts, httpError, systemOf, toolName, validFor } from "./helpers.js";
 
 const EPICS = ["Alfa", "Beta", "Gama", "Delta"];
 const BDD = "generate_bdd_scenarios";
@@ -24,8 +24,7 @@ function slowProvider(respond: (call: MockCall) => string = validFor) {
     await new Promise((r) => setTimeout(r, 3));
     active--;
     events.push(`fim ${label}`);
-    if (name === "create_epics")
-      return JSON.stringify({ epics: EPICS.map((e) => ({ name: e, description: `épico ${e}`, features: ["f"] })) });
+    if (name === "create_epics") return epicsReply(...EPICS.map((name) => epic(name)));
     return respond(call);
   });
   return { provider, events, seen };
@@ -58,7 +57,7 @@ describe("concurrency", () => {
 
   it("falha em um épico não atrapalha os outros", async () => {
     const { provider } = slowProvider((call) => {
-      if (toolName(call) === BDD && epicOf(call) === "Beta") throw Object.assign(new Error("ruim"), { status: 400 });
+      if (toolName(call) === BDD && epicOf(call) === "Beta") throw httpError(400, "ruim");
       return validFor(call);
     });
     const state = await runPipeline(newState(), { ...fastOpts(provider), concurrency: 4 });

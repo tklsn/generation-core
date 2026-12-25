@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 import { EmptyResponseError, IncompleteResponseError, type OutputIssue } from "../../domain/errors.js";
 import type { ChatMessage, FunctionDefinition, Usage } from "../../domain/generation/types.js";
 import { describeIssues, parseJsonObject } from "../../json.js";
