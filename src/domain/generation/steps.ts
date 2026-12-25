@@ -13,9 +13,9 @@ import {
 } from "./types.js";
 
 /**
- * Como cada passo monta o contexto (D4):
- * - "accumulated": o prompt + todos os artefatos anteriores (comportamento do D.E.C.K).
- * - "previous": só o artefato imediatamente anterior (comportamento do sofia-engine).
+ * Como cada passo monta o contexto:
+ * - "accumulated": o prompt + todos os artefatos anteriores.
+ * - "previous": só o artefato imediatamente anterior.
  */
 export type ContextMode = "accumulated" | "previous";
 
@@ -62,7 +62,6 @@ type DefaultStep = Omit<StepDefinition, "promptRef" | "name" | "description" | "
 const defaultStep = (step: DefaultStep): StepDefinition => ({ ...step, ...OUTPUTS[step.promptRef] });
 
 export const DEFAULT_STEPS: StepDefinition[] = [
-  // Ordem dos documentos: a de deck/.../ArtifactEngineAdapter.ts e sofia-engine/.../ArtifactEngineAdapter.ts
   ...DOCUMENT_KIND_VALUES.map((kind, i) =>
     defaultStep({
       kind,

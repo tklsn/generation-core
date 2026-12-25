@@ -167,7 +167,7 @@ export function exportProject(state: PipelineState, app?: ProjectApp): ExportV3 
 }
 
 export interface ImportOptions {
-  /** Mantém os ids do arquivo. Padrão (D3): gera ids novos e guarda o antigo em `originalId`. */
+  /** Mantém os ids do arquivo. Padrão: gera ids novos e guarda o antigo em `originalId`. */
   preserveIds?: boolean;
   /** Passos do app: confere com o `schema` de cada um o conteúdo dos extras, dos documentos e do BDD. */
   workflow?: { steps: readonly StepDefinition[] };

@@ -1,6 +1,4 @@
-// Gerado a partir de deck/prompts.ts (somente as chaves sofia:starter:*), v1, pt-BR.
-// Idêntico ao export de produção do synomilia (relatorios/anexos/prompts-producao.json).
-// Não edite o texto sem criar uma nova versão (v2).
+// Os prompts originais (v1). Não edite o texto: mudança de prompt pede uma versão nova.
 import type { PromptEntry } from "../../../domain/generation/types.js";
 
 const parameters: PromptEntry["parameters"] = {

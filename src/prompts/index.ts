@@ -10,10 +10,10 @@ import { prompts as v2 } from "./v2/pt-BR/prompts.js";
 
 export const PROMPTS_VERSION = "v2";
 
-// Os prompts do pacote só existem em pt-BR (D6).
+// Os prompts do pacote só existem em pt-BR.
 const PROMPTS_LOCALE: PromptLocale = "pt-BR";
 
-/** Os prompts originais, como vieram do synomilia. O pacote não os usa mais; ficam para quem os lê. */
+/** Os prompts originais. O pacote não os usa mais; ficam para quem os lê. */
 export const v1Catalog: PromptCatalog = {
   version: "v1",
   get: (key, locale = PROMPTS_LOCALE) => (locale === PROMPTS_LOCALE ? v1[key]?.prompts : undefined),

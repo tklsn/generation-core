@@ -1,4 +1,3 @@
-import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   PromptLocaleNotAvailableError,
@@ -7,7 +6,6 @@ import {
   getToolDefinition,
   listPromptKeys,
 } from "../src/index.js";
-import { prompts } from "../src/prompts/v1/pt-BR/prompts.js";
 
 const STARTER_KEYS = [
   "sofia:starter:epic-map",
@@ -25,16 +23,6 @@ describe("prompts pt-BR", () => {
     expect(listPromptKeys().sort()).toEqual(STARTER_KEYS);
     for (const key of STARTER_KEYS) {
       expect(getToolDefinition(key), key).toBeDefined();
-    }
-  });
-
-  it("o v1 é idêntico ao export de produção do synomilia (quando o anexo existe)", () => {
-    const file = new URL("../../relatorios/anexos/prompts-producao.json", import.meta.url);
-    if (!existsSync(file)) return; // o repo é independente: o anexo vive no workspace
-    const prod = JSON.parse(readFileSync(file, "utf8")) as { key: string; value: string | object }[];
-    for (const { key, value } of prod.filter((p) => p.key.startsWith("sofia:starter:"))) {
-      const parsed = typeof value === "string" ? JSON.parse(value) : value;
-      expect(prompts[key], key).toEqual(parsed);
     }
   });
 
@@ -61,7 +49,7 @@ describe("prompts pt-BR", () => {
     }
   });
 
-  it("en-US ainda não existe (D6): erro claro, sem fallback silencioso", () => {
+  it("en-US ainda não existe: erro claro, sem fallback silencioso", () => {
     expect(() => getPrompt("sofia:starter:epic-map", {}, "en-US")).toThrow(PromptLocaleNotAvailableError);
   });
 

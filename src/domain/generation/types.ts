@@ -33,7 +33,7 @@ export interface PromptEntry {
   prompts: PromptTemplate;
 }
 
-/** Idioma dos próprios prompts. D6: os do pacote só existem em pt-BR. */
+/** Idioma dos próprios prompts. Os do pacote só existem em pt-BR. */
 export type PromptLocale = "pt-BR" | "en-US" | (string & {});
 
 export const DOCUMENT_KIND_VALUES = [
