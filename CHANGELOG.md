@@ -1,6 +1,26 @@
 # Changelog
 
 
+## v0.4.0
+
+[compare changes](https://github.com/tklsn/generation-core/compare/v0.3.2...v0.4.0)
+
+### 🚀 Enhancements
+
+- Gera épicos em paralelo com a opção `concurrency` ([35ef51d](https://github.com/tklsn/generation-core/commit/35ef51d))
+
+### 💅 Refactors
+
+- ⚠️  Remove funções de JSON que nenhum app usa ([46e6807](https://github.com/tklsn/generation-core/commit/46e6807))
+
+#### ⚠️ Breaking Changes
+
+- ⚠️  Remove funções de JSON que nenhum app usa ([46e6807](https://github.com/tklsn/generation-core/commit/46e6807))
+
+### ❤️ Contributors
+
+- Sidney Alex
+
 ## v0.3.2
 
 [compare changes](https://github.com/tklsn/generation-core/compare/v0.3.1...v0.3.2)

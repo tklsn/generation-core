@@ -1,6 +1,6 @@
 {
   "name": "@tklsn/generation-core",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "description": "Pipeline de geração de artefatos (contexto, requisitos, plano, escopo, arquitetura, épicos, histórias e BDD) compartilhado entre D.E.C.K e Sofia.",
   "type": "module",
   "license": "UNLICENSED",
