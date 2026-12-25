@@ -1,6 +1,6 @@
 import type { z } from "zod";
 import type { Provider } from "../../ports/generation/Provider.js";
-import { parseStructured, type StructuredOptions, toolFor } from "../../ports/generation/structured.js";
+import { structuredViaTool, type StructuredOptions } from "../../ports/generation/structured.js";
 import type { ChatMessage, FunctionDefinition } from "../../domain/generation/types.js";
 
 export interface MockCall {
@@ -62,11 +62,10 @@ export class MockProvider implements Provider {
     messages: ChatMessage[],
     model: string,
     schema: z.ZodType<T>,
-    options: StructuredOptions = {},
+    options?: StructuredOptions,
   ): Promise<T> {
-    return this.chatWithTool(messages, model, toolFor(schema, options), options.onChunk).then((raw) =>
-      parseStructured(schema, raw),
-    );
+    // O mock não informa tokens.
+    return structuredViaTool(this, messages, model, schema, { ...options, onUsage: undefined });
   }
 
   chatWithTool(

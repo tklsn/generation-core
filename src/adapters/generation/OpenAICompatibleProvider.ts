@@ -4,7 +4,7 @@ import type { ChatCompletionCreateParamsNonStreaming } from "openai/resources/ch
 import type { ChatMessage, FunctionDefinition, Usage } from "../../domain/generation/types.js";
 import { extractJson } from "../../json.js";
 import type { Provider } from "../../ports/generation/Provider.js";
-import { parseStructured, type StructuredOptions, toolFor } from "../../ports/generation/structured.js";
+import { structuredViaTool, type StructuredOptions } from "../../ports/generation/structured.js";
 import { stripNulls, toStrictSchema } from "../../schema.js";
 import { assertComplete, isRejectedRequest, isTransient, REMOVABLE } from "./openai/errors.js";
 import { ensureUserTurn, withoutSystem, withSchemaInText } from "./openai/messages.js";
@@ -125,10 +125,11 @@ export class OpenAICompatibleProvider implements Provider {
         let refusal = "";
         for await (const chunk of stream) {
           report(chunk.usage, onUsage);
-          finish = chunk.choices[0]?.finish_reason ?? finish;
-          refusal += chunk.choices[0]?.delta?.refusal ?? "";
-          const argsPiece = chunk.choices[0]?.delta?.tool_calls?.[0]?.function?.arguments ?? "";
-          const contentPiece = chunk.choices[0]?.delta?.content ?? "";
+          const choice = chunk.choices[0];
+          finish = choice?.finish_reason ?? finish;
+          refusal += choice?.delta?.refusal ?? "";
+          const argsPiece = choice?.delta?.tool_calls?.[0]?.function?.arguments ?? "";
+          const contentPiece = choice?.delta?.content ?? "";
           if (!argsPiece && !contentPiece) continue;
           started = true;
           args += argsPiece;
@@ -199,11 +200,9 @@ export class OpenAICompatibleProvider implements Provider {
     messages: ChatMessage[],
     model: string,
     schema: z.ZodType<T>,
-    options: StructuredOptions = {},
+    options?: StructuredOptions,
   ): Promise<T> {
-    return this.chatWithTool(messages, model, toolFor(schema, options), options.onChunk, options.onUsage).then((raw) =>
-      parseStructured(schema, raw),
-    );
+    return structuredViaTool(this, messages, model, schema, options);
   }
 
   async chatWithTool(

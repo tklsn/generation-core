@@ -39,6 +39,7 @@ src/
 │  └─ structured.ts         saída estruturada tipada sobre qualquer provedor
 ├─ usecases/generation/     o que o pacote faz
 │  ├─ Pipeline.ts           ordem, retentativas, estado, contagem de tokens
+│  ├─ attempts.ts           o que o pipeline e o generateArtifact usam nas retentativas
 │  ├─ validate.ts           validação e reparo progressivo
 │  └─ generators/           um gerador por perfil
 │     ├─ types.ts           contrato Generator

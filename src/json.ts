@@ -3,6 +3,16 @@ import type { FunctionDefinition } from "./domain/generation/types.js";
 
 type JsonRecord = Record<string, unknown>;
 
+/** `features[0].then` */
+export const pathText = (path: (string | number)[]) =>
+  path.reduce<string>((acc, p) => (typeof p === "number" ? `${acc}[${p}]` : acc ? `${acc}.${p}` : p), "") || "(raiz)";
+
+export const describeIssues = (issues: OutputIssue[]) =>
+  issues
+    .slice(0, 3)
+    .map((i) => `campo "${pathText(i.path)}" ${i.message}`)
+    .join("; ");
+
 // ── Validação do resultado de uma tool (portado de deck/.../artifact_generation.ts) ──
 
 function normalizeText(value: string): string {
@@ -105,15 +115,12 @@ export function findJunk(value: unknown, path: (string | number)[] = []): Output
   return null;
 }
 
-const describeJunk = (i: OutputIssue | null) =>
-  i &&
-  `campo "${i.path.reduce<string>((a, p) => (typeof p === "number" ? `${a}[${p}]` : a ? `${a}.${p}` : p), "") || "(raiz)"}" ${i.message}`;
-
 /** Diz por que o resultado de uma tool foi rejeitado; `null` se está aceitável. */
 export function describeToolResultProblem(raw: string, toolDefinition: FunctionDefinition): string | null {
   const parsed = parseJsonObject(raw);
   if (!parsed) return "JSON inválido";
-  return findProblem(parsed, toolDefinition.parameters, "") ?? describeJunk(findJunk(parsed));
+  const junk = findJunk(parsed);
+  return findProblem(parsed, toolDefinition.parameters, "") ?? (junk && describeIssues([junk]));
 }
 
 export function isStructuredToolResultAcceptable(raw: string, toolDefinition: FunctionDefinition): boolean {
@@ -121,11 +128,6 @@ export function isStructuredToolResultAcceptable(raw: string, toolDefinition: Fu
 }
 
 // ── JSON parcial em streaming (portado de deck/.../partial_json.ts) ──
-
-interface Comma {
-  index: number;
-  stack: string;
-}
 
 function close(text: string, stack: string, inString: boolean): unknown {
   let out = text;
@@ -156,7 +158,7 @@ export function parsePartialJson(raw: string): JsonRecord | null {
   let stack = "";
   let inString = false;
   let escaped = false;
-  const commas: Comma[] = [];
+  const commas: { index: number; stack: string }[] = [];
 
   for (let i = 0; i < text.length; i++) {
     const ch = text[i]!;
@@ -172,12 +174,11 @@ export function parsePartialJson(raw: string): JsonRecord | null {
     else if (ch === ",") commas.push({ index: i, stack });
   }
 
-  const candidates: unknown[] = [close(text, stack, inString)];
-  for (let i = commas.length - 1; i >= 0 && candidates[candidates.length - 1] === undefined; i--) {
+  let parsed = close(text, stack, inString);
+  for (let i = commas.length - 1; i >= 0 && parsed === undefined; i--) {
     const c = commas[i]!;
-    candidates.push(close(text.slice(0, c.index), c.stack, false));
+    parsed = close(text.slice(0, c.index), c.stack, false);
   }
 
-  const parsed = candidates.find((c) => c !== undefined);
   return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as JsonRecord) : null;
 }

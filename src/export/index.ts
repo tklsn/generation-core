@@ -2,7 +2,15 @@ import { z } from "zod";
 import { PROMPTS_VERSION } from "../prompts/index.js";
 import { DOCUMENT_KINDS } from "../domain/generation/steps.js";
 import type { DocumentKind, Documents, Epic, PipelineState } from "../domain/generation/types.js";
-import { OUTPUTS, type Bdd } from "../domain/generation/schemas.js";
+import {
+  type Bdd,
+  BddSchema,
+  ExpandedPromptSchema,
+  ProjectArchitectureSchema,
+  ProjectPlanSchema,
+  ProjectScopeSchema,
+  RequirementDocumentSchema,
+} from "../domain/generation/schemas.js";
 import { DecisionSupportSchema, type DecisionSupport, type ProjectApp } from "../domain/support.js";
 import {
   CURRENT_SCHEMA_VERSION,
@@ -18,13 +26,21 @@ import {
 export { CURRENT_SCHEMA_VERSION, ExportV1Schema, ExportV2Schema, ExportV3Schema, SUPPORTED_SCHEMA_VERSIONS };
 export type { ExportV1, ExportV2, ExportV3 };
 
-const SCHEMA_OF: Record<DocumentKind, (typeof OUTPUTS)[keyof typeof OUTPUTS]["schema"]> = {
-  expandedPrompt: OUTPUTS["sofia:starter:expand-prompt"].schema,
-  requirementDocument: OUTPUTS["sofia:starter:requirement-document"].schema,
-  projectPlan: OUTPUTS["sofia:starter:project-plan"].schema,
-  projectScope: OUTPUTS["sofia:starter:project-scope"].schema,
-  projectArchitecture: OUTPUTS["sofia:starter:project-architecture"].schema,
+const SCHEMA_OF: Record<DocumentKind, z.ZodType> = {
+  expandedPrompt: ExpandedPromptSchema,
+  requirementDocument: RequirementDocumentSchema,
+  projectPlan: ProjectPlanSchema,
+  projectScope: ProjectScopeSchema,
+  projectArchitecture: ProjectArchitectureSchema,
 };
+
+function parseJson(text: string, message: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new InvalidExportError(message);
+  }
+}
 
 /** Vários documentos de uma vez (ex.: as colunas de um projeto guardado em string); ignora os ausentes. */
 export function parseDocuments(texts: Partial<Record<DocumentKind, string | undefined>>): Documents {
@@ -44,13 +60,7 @@ export function parseDocument<K extends DocumentKind>(
   kind: K,
   json: string,
 ): NonNullable<PipelineState["documents"][K]> {
-  let raw: unknown;
-  try {
-    raw = JSON.parse(json);
-  } catch {
-    throw new InvalidExportError(`O documento "${kind}" não é um JSON válido.`);
-  }
-  const parsed = SCHEMA_OF[kind].safeParse(raw);
+  const parsed = SCHEMA_OF[kind].safeParse(parseJson(json, `O documento "${kind}" não é um JSON válido.`));
   if (!parsed.success)
     throw new InvalidExportError(`O documento "${kind}" não tem o formato esperado:\n${z.prettifyError(parsed.error)}`);
   return parsed.data as NonNullable<PipelineState["documents"][K]>;
@@ -160,13 +170,7 @@ function upgradeV1(json: unknown): ExportV2 {
 }
 
 function parseBdd(json: string): Bdd {
-  let raw: unknown;
-  try {
-    raw = JSON.parse(json);
-  } catch {
-    throw new InvalidExportError("O BDD de um épico não é um JSON válido.");
-  }
-  return parseExport(OUTPUTS["sofia:starter:map-bdd"].schema, raw);
+  return parseExport(BddSchema, parseJson(json, "O BDD de um épico não é um JSON válido."));
 }
 
 /** Troca os ids do apoio à decisão e as referências entre eles. */
@@ -187,13 +191,7 @@ const stripUndefined = <T extends object>(o: T): T =>
  * desconhecidas), depois valida o resto com zod.
  */
 export function importProject(json: unknown, opts: ImportOptions = {}): PipelineState {
-  if (typeof json === "string") {
-    try {
-      json = JSON.parse(json);
-    } catch {
-      throw new InvalidExportError("O arquivo não é um JSON válido.");
-    }
-  }
+  if (typeof json === "string") json = parseJson(json, "O arquivo não é um JSON válido.");
   if (typeof json !== "object" || json === null || !("schemaVersion" in json)) {
     throw new InvalidExportError("Arquivo de exportação inválido: falta o campo `schemaVersion`.");
   }
@@ -208,9 +206,8 @@ export function importProject(json: unknown, opts: ImportOptions = {}): Pipeline
       : { ...(version === 1 ? upgradeV1(json) : parseExport(ExportV2Schema, json)), schemaVersion: 3 };
 
   const keep = opts.preserveIds === true;
-  const newId = () => crypto.randomUUID();
   const ids = <T extends { id: string }>(x: T): { id: string; originalId?: string } =>
-    keep ? { id: x.id } : { id: newId(), originalId: x.id };
+    keep ? { id: x.id } : { id: crypto.randomUUID(), originalId: x.id };
 
   const documents: Record<string, unknown> = {};
   const status: PipelineState["status"] = { ...(data.status as PipelineState["status"]) };
@@ -219,26 +216,28 @@ export function importProject(json: unknown, opts: ImportOptions = {}): Pipeline
     status[a.kind] = a.status;
   }
 
-  const epics = data.epics.map<Epic>((e) => ({
-    ...ids(e),
-    name: e.name,
-    description: e.description,
-    features: e.features,
-    ...(e.bdd !== undefined ? { bdd: e.bdd } : {}),
-    status: e.status,
-    ...(e.priorities ? { priorities: e.priorities } : {}),
-    userStories: e.userStories.map((s) =>
-      stripUndefined({
-        ...ids(s),
-        title: s.title,
-        description: s.description,
-        acceptanceCriteria: s.acceptanceCriteria,
-        subtasks: s.subtasks,
-        priority: s.priority,
-        progress: s.progress,
-      }),
-    ),
-  }));
+  const epics = data.epics.map<Epic>((e) =>
+    stripUndefined({
+      ...ids(e),
+      name: e.name,
+      description: e.description,
+      features: e.features,
+      bdd: e.bdd,
+      status: e.status,
+      priorities: e.priorities,
+      userStories: e.userStories.map((s) =>
+        stripUndefined({
+          ...ids(s),
+          title: s.title,
+          description: s.description,
+          acceptanceCriteria: s.acceptanceCriteria,
+          subtasks: s.subtasks,
+          priority: s.priority,
+          progress: s.progress,
+        }),
+      ),
+    }),
+  );
 
   return stripUndefined({
     ...ids(data.project),

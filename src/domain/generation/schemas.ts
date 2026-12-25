@@ -2,238 +2,151 @@
 // As descrições são o texto que o modelo lê; não as edite sem criar nova versão (v2).
 import { z } from "zod";
 
+/** Texto obrigatório, com a descrição que o modelo lê. */
+const text = (description: string) => z.string().min(1).describe(description);
+/** Lista com ao menos um item, com a descrição que o modelo lê. */
+const list = <T extends z.ZodType>(item: T, description: string) => z.array(item).min(1).describe(description);
+
 export const ExpandedPromptSchema = z.object({
-  overview: z
-    .string()
-    .min(1)
-    .describe(
-      "Visão geral abrangente do projeto: contexto de negócio, problema que resolve, público-alvo, diferencial competitivo e valor gerado. Deve ser suficientemente detalhada para substituir um briefing verbal.",
-    ),
-  features: z
-    .array(
-      z.object({
-        name: z.string().min(1).describe("Nome específico e descritivo da funcionalidade."),
-        description: z
-          .string()
-          .min(1)
-          .describe(
-            "Descrição detalhada: o que faz, como funciona, quem usa, quais regras de negócio se aplicam e qual valor entrega. Não use linguagem vaga.",
-          ),
-      }),
-    )
-    .min(1)
-    .describe(
-      "Lista completa de funcionalidades do sistema — mínimo de 10. Para cada uma, descreva o comportamento esperado, os casos de uso cobertos e o valor gerado ao usuário.",
-    ),
-  flows: z
-    .array(
-      z
-        .string()
-        .min(1)
-        .describe("Descrição completa de um fluxo: ator, ponto de partida, passos sequenciais e resultado esperado."),
-    )
-    .min(1)
-    .describe(
-      "Fluxos principais do sistema descrevendo jornadas completas do usuário — do ponto de entrada ao objetivo final. Inclua variações relevantes e casos de borda.",
-    ),
-  suggestions: z
-    .array(z.string().min(1).describe("Sugestão específica com justificativa de valor."))
-    .min(1)
-    .describe(
-      "Sugestões adicionais de melhorias, funcionalidades complementares ou integrações que agregariam valor ao produto. Justifique cada sugestão brevemente.",
-    ),
+  overview: text(
+    "Visão geral abrangente do projeto: contexto de negócio, problema que resolve, público-alvo, diferencial competitivo e valor gerado. Deve ser suficientemente detalhada para substituir um briefing verbal.",
+  ),
+  features: list(
+    z.object({
+      name: text("Nome específico e descritivo da funcionalidade."),
+      description: text(
+        "Descrição detalhada: o que faz, como funciona, quem usa, quais regras de negócio se aplicam e qual valor entrega. Não use linguagem vaga.",
+      ),
+    }),
+    "Lista completa de funcionalidades do sistema — mínimo de 10. Para cada uma, descreva o comportamento esperado, os casos de uso cobertos e o valor gerado ao usuário.",
+  ),
+  flows: list(
+    text("Descrição completa de um fluxo: ator, ponto de partida, passos sequenciais e resultado esperado."),
+    "Fluxos principais do sistema descrevendo jornadas completas do usuário — do ponto de entrada ao objetivo final. Inclua variações relevantes e casos de borda.",
+  ),
+  suggestions: list(
+    text("Sugestão específica com justificativa de valor."),
+    "Sugestões adicionais de melhorias, funcionalidades complementares ou integrações que agregariam valor ao produto. Justifique cada sugestão brevemente.",
+  ),
 });
 export type ExpandedPrompt = z.infer<typeof ExpandedPromptSchema>;
 
 export const RequirementDocumentSchema = z.object({
-  section_title: z.string().min(1).describe("Título da seção de requisitos."),
-  functional_requirements: z
-    .array(
-      z.object({
-        id: z.string().min(1).describe("Identificador único no formato RF-N (ex: RF-1, RF-2)."),
-        description: z
-          .string()
-          .min(1)
-          .describe(
-            "Descrição detalhada e completa do requisito funcional: comportamento esperado do sistema, regras de negócio aplicáveis, entradas e saídas envolvidas.",
-          ),
-        priority: z.enum(["alta", "média", "baixa"]).describe("Prioridade do requisito para o produto."),
-      }),
-    )
-    .min(1)
-    .describe(
-      "Lista completa de requisitos funcionais. Cubra todas as funcionalidades do sistema — não omita requisitos por considerar óbvios.",
-    ),
-  non_functional_requirements: z
-    .array(
-      z.object({
-        id: z.string().min(1).describe("Identificador único no formato RNF-N (ex: RNF-1, RNF-2)."),
-        description: z
-          .string()
-          .min(1)
-          .describe(
-            "Descrição detalhada do requisito não funcional com métricas ou critérios de aceitação quando aplicável (ex: 'tempo de resposta inferior a 200ms para 95% das requisições').",
-          ),
-        category: z
-          .string()
-          .min(1)
-          .describe(
-            "Categoria do requisito — seja específico (ex: 'performance', 'segurança', 'usabilidade', 'disponibilidade', 'conformidade', 'manutenibilidade').",
-          ),
-      }),
-    )
-    .min(1)
-    .describe(
-      "Lista completa de requisitos não funcionais. Inclua requisitos de performance, segurança, usabilidade, disponibilidade, manutenibilidade e conformidade.",
-    ),
+  section_title: text("Título da seção de requisitos."),
+  functional_requirements: list(
+    z.object({
+      id: text("Identificador único no formato RF-N (ex: RF-1, RF-2)."),
+      description: text(
+        "Descrição detalhada e completa do requisito funcional: comportamento esperado do sistema, regras de negócio aplicáveis, entradas e saídas envolvidas.",
+      ),
+      priority: z.enum(["alta", "média", "baixa"]).describe("Prioridade do requisito para o produto."),
+    }),
+    "Lista completa de requisitos funcionais. Cubra todas as funcionalidades do sistema — não omita requisitos por considerar óbvios.",
+  ),
+  non_functional_requirements: list(
+    z.object({
+      id: text("Identificador único no formato RNF-N (ex: RNF-1, RNF-2)."),
+      description: text(
+        "Descrição detalhada do requisito não funcional com métricas ou critérios de aceitação quando aplicável (ex: 'tempo de resposta inferior a 200ms para 95% das requisições').",
+      ),
+      category: text(
+        "Categoria do requisito — seja específico (ex: 'performance', 'segurança', 'usabilidade', 'disponibilidade', 'conformidade', 'manutenibilidade').",
+      ),
+    }),
+    "Lista completa de requisitos não funcionais. Inclua requisitos de performance, segurança, usabilidade, disponibilidade, manutenibilidade e conformidade.",
+  ),
 });
 export type RequirementDocument = z.infer<typeof RequirementDocumentSchema>;
 
 export const ProjectPlanSchema = z.object({
-  section_title: z.string().min(1).describe("Título da seção do plano."),
-  content: z
-    .string()
-    .min(1)
-    .describe(
-      "Descrição completa do plano: abordagem de execução, metodologia, estratégia de riscos, dependências críticas e critérios de sucesso da fase.",
-    ),
-  tasks: z
-    .array(
-      z
-        .string()
-        .min(1)
-        .describe(
-          "Tarefa específica com contexto suficiente para execução — inclua entregável esperado quando relevante.",
-        ),
-    )
-    .min(1)
-    .describe(
-      "Lista detalhada de todas as tarefas do projeto. Cada tarefa deve ser granular o suficiente para ser estimada e atribuída individualmente.",
-    ),
-  deliverables: z
-    .array(z.string().min(1).describe("Entregável específico com critério de conclusão implícito ou explícito."))
-    .min(1)
-    .describe(
-      "Todas as entregas esperadas do projeto — artefatos, documentos, funcionalidades ou sistemas que serão produzidos.",
-    ),
-  milestones: z
-    .array(z.string().min(1).describe("Marco específico com critério de atingimento claro."))
-    .min(1)
-    .describe(
-      "Marcos e pontos de verificação do projeto. Inclua marcos de negócio e técnicos — datas ou condições de conclusão devem ser inferíveis do contexto.",
-    ),
+  section_title: text("Título da seção do plano."),
+  content: text(
+    "Descrição completa do plano: abordagem de execução, metodologia, estratégia de riscos, dependências críticas e critérios de sucesso da fase.",
+  ),
+  tasks: list(
+    text("Tarefa específica com contexto suficiente para execução — inclua entregável esperado quando relevante."),
+    "Lista detalhada de todas as tarefas do projeto. Cada tarefa deve ser granular o suficiente para ser estimada e atribuída individualmente.",
+  ),
+  deliverables: list(
+    text("Entregável específico com critério de conclusão implícito ou explícito."),
+    "Todas as entregas esperadas do projeto — artefatos, documentos, funcionalidades ou sistemas que serão produzidos.",
+  ),
+  milestones: list(
+    text("Marco específico com critério de atingimento claro."),
+    "Marcos e pontos de verificação do projeto. Inclua marcos de negócio e técnicos — datas ou condições de conclusão devem ser inferíveis do contexto.",
+  ),
 });
 export type ProjectPlan = z.infer<typeof ProjectPlanSchema>;
 
 export const ProjectScopeSchema = z.object({
-  section_title: z.string().min(1).describe("Título da seção de escopo — representativo do conteúdo gerado."),
-  content: z
-    .string()
-    .min(1)
-    .describe(
-      "Descrição completa e detalhada do escopo: contexto do projeto, objetivos gerais, abordagem adotada e critérios de sucesso. Deve ser suficientemente rica para orientar decisões de projeto.",
-    ),
-  in_scope: z
-    .array(z.string().min(1).describe("Item de escopo específico e verificável."))
-    .min(1)
-    .describe(
-      "Todos os itens explicitamente incluídos no escopo. Seja específico — evite itens genéricos que gerem dupla interpretação.",
-    ),
-  out_of_scope: z
-    .array(z.string().min(1).describe("Item fora do escopo com justificativa brevemente integrada."))
-    .min(1)
-    .describe(
-      "Todos os itens explicitamente excluídos do escopo. Inclua tudo que possa ser assumido como incluído mas não está — previne mal-entendidos futuros.",
-    ),
-  assumptions: z
-    .array(z.string().min(1).describe("Premissa ou restrição específica com impacto no projeto."))
-    .min(1)
-    .describe(
-      "Todas as premissas, dependências externas e restrições do projeto. Inclua premissas técnicas, de negócio, de recursos e de prazo.",
-    ),
+  section_title: text("Título da seção de escopo — representativo do conteúdo gerado."),
+  content: text(
+    "Descrição completa e detalhada do escopo: contexto do projeto, objetivos gerais, abordagem adotada e critérios de sucesso. Deve ser suficientemente rica para orientar decisões de projeto.",
+  ),
+  in_scope: list(
+    text("Item de escopo específico e verificável."),
+    "Todos os itens explicitamente incluídos no escopo. Seja específico — evite itens genéricos que gerem dupla interpretação.",
+  ),
+  out_of_scope: list(
+    text("Item fora do escopo com justificativa brevemente integrada."),
+    "Todos os itens explicitamente excluídos do escopo. Inclua tudo que possa ser assumido como incluído mas não está — previne mal-entendidos futuros.",
+  ),
+  assumptions: list(
+    text("Premissa ou restrição específica com impacto no projeto."),
+    "Todas as premissas, dependências externas e restrições do projeto. Inclua premissas técnicas, de negócio, de recursos e de prazo.",
+  ),
 });
 export type ProjectScope = z.infer<typeof ProjectScopeSchema>;
 
 export const ProjectArchitectureSchema = z.object({
-  section_title: z.string().min(1).describe("Título da seção de arquitetura."),
-  content: z
-    .string()
-    .min(1)
-    .describe(
-      "Descrição completa da arquitetura: visão geral do sistema, padrões adotados, estrutura de camadas, estratégia de comunicação entre componentes e considerações de escalabilidade e segurança.",
-    ),
-  components: z
-    .array(
-      z.object({
-        name: z.string().min(1).describe("Nome específico do componente."),
-        description: z
-          .string()
-          .min(1)
-          .describe(
-            "Responsabilidade detalhada do componente: o que faz, o que não faz, com quem se comunica e quais contratos expõe.",
-          ),
-        technology: z
-          .string()
-          .min(1)
-          .describe(
-            "Tecnologia, framework ou linguagem utilizada — seja específico (ex: 'Node.js 20 com Fastify', não apenas 'backend').",
-          ),
-      }),
-    )
-    .min(1)
-    .describe(
-      "Todos os componentes da arquitetura. Inclua cada componente separadamente — não agrupe responsabilidades distintas.",
-    ),
-  decisions: z
-    .array(z.string().min(1).describe("Decisão arquitetural com contexto, alternativas e justificativa."))
-    .min(1)
-    .describe(
-      "Todas as decisões arquiteturais relevantes com justificativa. Inclua alternativas consideradas e motivo da escolha adotada.",
-    ),
+  section_title: text("Título da seção de arquitetura."),
+  content: text(
+    "Descrição completa da arquitetura: visão geral do sistema, padrões adotados, estrutura de camadas, estratégia de comunicação entre componentes e considerações de escalabilidade e segurança.",
+  ),
+  components: list(
+    z.object({
+      name: text("Nome específico do componente."),
+      description: text(
+        "Responsabilidade detalhada do componente: o que faz, o que não faz, com quem se comunica e quais contratos expõe.",
+      ),
+      technology: text(
+        "Tecnologia, framework ou linguagem utilizada — seja específico (ex: 'Node.js 20 com Fastify', não apenas 'backend').",
+      ),
+    }),
+    "Todos os componentes da arquitetura. Inclua cada componente separadamente — não agrupe responsabilidades distintas.",
+  ),
+  decisions: list(
+    text("Decisão arquitetural com contexto, alternativas e justificativa."),
+    "Todas as decisões arquiteturais relevantes com justificativa. Inclua alternativas consideradas e motivo da escolha adotada.",
+  ),
 });
 export type ProjectArchitecture = z.infer<typeof ProjectArchitectureSchema>;
 
 export const BddSchema = z.object({
-  features: z
-    .array(
-      z.object({
-        name: z
-          .string()
-          .min(1)
-          .describe("Nome da feature — descreva o comportamento de negócio, não a implementação técnica."),
-        scenarios: z
-          .array(
-            z.object({
-              title: z
-                .string()
-                .min(1)
-                .describe("Título do cenário — deve identificar claramente o comportamento testado."),
-              given: z
-                .array(z.string().min(1).describe("Pré-condição específica e verificável."))
-                .min(1)
-                .describe(
-                  "Pré-condições completas do cenário. Inclua todos os estados e contextos necessários para executar o teste.",
-                ),
-              when: z
-                .array(z.string().min(1).describe("Ação específica executada pelo ator."))
-                .min(1)
-                .describe("Ações executadas no cenário. Descreva cada ação de forma atômica e sequencial."),
-              then: z
-                .array(z.string().min(1).describe("Resultado esperado específico e verificável."))
-                .min(1)
-                .describe("Resultados esperados verificáveis. Cada item deve ser assertivo e mensurável."),
-            }),
-          )
-          .min(1)
-          .describe(
-            "Todos os cenários da feature, incluindo o caminho feliz e os principais casos alternativos e de erro.",
+  features: list(
+    z.object({
+      name: text("Nome da feature — descreva o comportamento de negócio, não a implementação técnica."),
+      scenarios: list(
+        z.object({
+          title: text("Título do cenário — deve identificar claramente o comportamento testado."),
+          given: list(
+            text("Pré-condição específica e verificável."),
+            "Pré-condições completas do cenário. Inclua todos os estados e contextos necessários para executar o teste.",
           ),
-      }),
-    )
-    .min(1)
-    .describe(
-      "Lista de features com seus cenários BDD. Inclua todas as features relevantes — não agrupe comportamentos distintos.",
-    ),
+          when: list(
+            text("Ação específica executada pelo ator."),
+            "Ações executadas no cenário. Descreva cada ação de forma atômica e sequencial.",
+          ),
+          then: list(
+            text("Resultado esperado específico e verificável."),
+            "Resultados esperados verificáveis. Cada item deve ser assertivo e mensurável.",
+          ),
+        }),
+        "Todos os cenários da feature, incluindo o caminho feliz e os principais casos alternativos e de erro.",
+      ),
+    }),
+    "Lista de features com seus cenários BDD. Inclua todas as features relevantes — não agrupe comportamentos distintos.",
+  ),
 });
 export type Bdd = z.infer<typeof BddSchema>;
 

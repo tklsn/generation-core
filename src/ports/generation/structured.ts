@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { EmptyResponseError, IncompleteResponseError, type OutputIssue } from "../../domain/errors.js";
 import type { ChatMessage, FunctionDefinition, Usage } from "../../domain/generation/types.js";
-import { parseJsonObject } from "../../json.js";
+import { describeIssues, parseJsonObject } from "../../json.js";
 import type { Provider } from "./Provider.js";
 
 export interface StructuredOptions {
@@ -29,15 +29,9 @@ export function issuesOf(error: z.ZodError): OutputIssue[] {
   }));
 }
 
-/** `features[0].then` */
-export const pathText = (path: (string | number)[]) =>
-  path.reduce<string>((acc, p) => (typeof p === "number" ? `${acc}[${p}]` : acc ? `${acc}.${p}` : p), "") || "(raiz)";
-
-export const describeIssues = (issues: OutputIssue[]) =>
-  issues
-    .slice(0, 3)
-    .map((i) => `campo "${pathText(i.path)}" ${i.message}`)
-    .join("; ");
+/** Erro de resposta com campos errados: leva quais são (`issues`) e o JSON lido (`value`), para refazer só eles. */
+export const invalidResponse = (issues: OutputIssue[], value: unknown, raw: string) =>
+  Object.assign(new IncompleteResponseError(describeIssues(issues), raw), { issues, value });
 
 /** Tool (nome, descrição e JSON Schema) de um schema zod. */
 export function toolFor(
@@ -55,8 +49,20 @@ export function parseStructured<T>(schema: z.ZodType<T>, raw: string): T {
   if (!value) throw new IncompleteResponseError("JSON inválido", raw);
   const parsed = schema.safeParse(value);
   if (parsed.success) return parsed.data;
-  const issues = issuesOf(parsed.error);
-  throw Object.assign(new IncompleteResponseError(describeIssues(issues), raw), { issues, value });
+  throw invalidResponse(issuesOf(parsed.error), value, raw);
+}
+
+/** Saída estruturada tipada só com `chatWithTool` + zod. */
+export function structuredViaTool<T>(
+  provider: Pick<Provider, "chatWithTool">,
+  messages: ChatMessage[],
+  model: string,
+  schema: z.ZodType<T>,
+  options: StructuredOptions = {},
+): Promise<T> {
+  return provider
+    .chatWithTool(messages, model, toolFor(schema, options), options.onChunk, options.onUsage)
+    .then((raw) => parseStructured(schema, raw));
 }
 
 /**
@@ -71,7 +77,5 @@ export function chatStructured<T>(
   options: StructuredOptions = {},
 ): Promise<T> {
   if (provider.chatWithStructuredOutput) return provider.chatWithStructuredOutput(messages, model, schema, options);
-  return provider
-    .chatWithTool(messages, model, toolFor(schema, options), options.onChunk, options.onUsage)
-    .then((raw) => parseStructured(schema, raw));
+  return structuredViaTool(provider, messages, model, schema, options);
 }

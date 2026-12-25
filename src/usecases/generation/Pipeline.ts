@@ -1,9 +1,10 @@
-import { IncompleteResponseError, MissingModelError } from "../../domain/errors.js";
+import { type IncompleteResponseError, MissingModelError } from "../../domain/errors.js";
 import { transition, type StepEvent } from "../../domain/generation/machine.js";
 import { type ContextMode, DOCUMENT_KINDS, listSteps, type Step, stepKey } from "../../domain/generation/steps.js";
-import type { ArtifactKind, DocumentKind, PipelineState, Usage } from "../../domain/generation/types.js";
+import type { ArtifactKind, DocumentKind, PipelineState } from "../../domain/generation/types.js";
 import type { PromptCatalog } from "../../ports/generation/PromptCatalog.js";
 import type { Provider } from "../../ports/generation/Provider.js";
+import { addUsage, feedbackOf, isRetryable, safely, sleep } from "./attempts.js";
 import { generateCompact } from "./generators/compact/index.js";
 import { generateStructured } from "./generators/structured.js";
 
@@ -77,16 +78,7 @@ export function createState(input: CreateStateInput): PipelineState {
   };
 }
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
-
-/** Erro de pedido (4xx) ou marcado pelo provedor como definitivo não muda se repetir. */
-export function isRetryable(error: unknown): boolean {
-  const { status, retryable } = (error ?? {}) as { status?: unknown; retryable?: unknown };
-  if (retryable === false) return false;
-  if (typeof status !== "number") return true;
-  return status === 408 || status === 429 || status >= 500;
-}
 
 class Pipeline {
   constructor(private readonly options: PipelineOptions) {}
@@ -149,11 +141,10 @@ class Pipeline {
       try {
         step.save(await this.generate(state, step, model, feedback));
       } catch (error) {
-        // Resposta ruim volta ao modelo com o motivo; senão a retentativa repete o mesmo pedido.
-        feedback = error instanceof IncompleteResponseError && error.snippet ? error : undefined;
+        feedback = feedbackOf(error);
         state.errors[key] = messageOf(error);
         const willRetry = attempt < max && isRetryable(error);
-        this.notify(state, "onError", () =>
+        safely("onError", { projectId: state.id }, () =>
           this.options.onError?.({ key, attempt: attempt + 1, attempts: max + 1, willRetry, error }),
         );
         if (willRetry) continue;
@@ -177,29 +168,13 @@ class Pipeline {
       provider: this.options.provider,
       contextMode: this.options.contextMode,
       prompts: this.options.prompts,
-      onUsage: this.count(state),
+      // Soma no estado; o próximo `onChange` entrega o total para ser salvo.
+      onUsage: (usage) => {
+        state.usage = addUsage(state.usage, usage);
+      },
       onProgress: (partial) =>
-        this.notify(state, "onProgress", () => this.options.onProgress?.(step.kind, partial, step.epicId)),
+        safely("onProgress", { projectId: state.id }, () => this.options.onProgress?.(step.kind, partial, step.epicId)),
     });
-  }
-
-  /** Soma os tokens no estado; o próximo `onChange` entrega o total para ser salvo. */
-  private count(state: PipelineState) {
-    return ({ inputTokens, outputTokens }: Usage) => {
-      state.usage = {
-        inputTokens: (state.usage?.inputTokens ?? 0) + inputTokens,
-        outputTokens: (state.usage?.outputTokens ?? 0) + outputTokens,
-      };
-    };
-  }
-
-  /** Callback de diagnóstico ou de progresso que lança não derruba o pipeline, mas o erro aparece. */
-  private notify(state: PipelineState, name: string, callback: () => void) {
-    try {
-      callback();
-    } catch (error) {
-      console.error(`[generation-core] ${name} falhou`, { projectId: state.id }, error);
-    }
   }
 }
 

@@ -110,14 +110,11 @@ function projectStep(
   def: Pick<DocumentStep, "promptRef" | "accumulated" | "previous">,
   save: Step["save"],
 ): Step {
-  const { name, description, schema } = output(def.promptRef);
   return {
     kind,
     statuses: state.status,
     promptRef: def.promptRef,
-    name,
-    description,
-    schema,
+    ...output(def.promptRef),
     context: (mode) => joinContext(def[mode].map((k) => (k === "prompt" ? state.prompt : state.documents[k]))),
     save,
   };
@@ -146,15 +143,12 @@ function readStories(value: StoryList): UserStory[] {
 
 function epicStep(epic: Epic, kind: "bdd" | "userStories"): Step {
   const def = kind === "bdd" ? BDD_STEP : USER_STORIES_STEP;
-  const { name, description, schema } = output(def.promptRef);
   return {
     kind,
     epicId: epic.id,
     statuses: epic.status,
     promptRef: def.promptRef,
-    name,
-    description,
-    schema,
+    ...output(def.promptRef),
     context: (mode) => joinContext(def[mode].map((k) => epic[k])),
     save: (value) => {
       if (kind === "bdd") epic.bdd = value as Bdd;

@@ -18,75 +18,63 @@ const AIStatus = z.enum(AI_STATUSES);
 
 const DocumentKind = z.enum(DOCUMENT_KIND_VALUES);
 
-const UserStory = z
-  .object({
-    id: z.string().min(1),
-    title: z.string(),
-    description: z.string(),
-    acceptanceCriteria: z.string().optional(),
-    subtasks: z.array(z.string()).optional(),
-  })
-  .strict();
+const UserStory = z.strictObject({
+  id: z.string().min(1),
+  title: z.string(),
+  description: z.string(),
+  acceptanceCriteria: z.string().optional(),
+  subtasks: z.array(z.string()).optional(),
+});
 
-const Epic = z
-  .object({
-    id: z.string().min(1),
-    name: z.string(),
-    description: z.string(),
-    features: z.array(z.string()),
-    /** JSON do BDD como veio do modelo; os cenários vivem dentro dele. */
-    bdd: z.string().optional(),
-    status: z.object({ userStories: AIStatus.optional(), bdd: AIStatus.optional() }).strict(),
-    userStories: z.array(UserStory),
-  })
-  .strict();
+const Epic = z.strictObject({
+  id: z.string().min(1),
+  name: z.string(),
+  description: z.string(),
+  features: z.array(z.string()),
+  /** JSON do BDD como veio do modelo; os cenários vivem dentro dele. */
+  bdd: z.string().optional(),
+  status: z.strictObject({ userStories: AIStatus.optional(), bdd: AIStatus.optional() }),
+  userStories: z.array(UserStory),
+});
 
-const Artifact = z
-  .object({
-    kind: DocumentKind,
-    /** JSON devolvido pelo modelo (string), como o D.E.C.K guarda. */
-    content: z.string(),
-    status: AIStatus,
-  })
-  .strict();
+const Artifact = z.strictObject({
+  kind: DocumentKind,
+  /** JSON devolvido pelo modelo (string), como o D.E.C.K guarda. */
+  content: z.string(),
+  status: AIStatus,
+});
 
 /**
  * Formato de exportação v1. É `strict`: campos desconhecidos (ex.: uma chave de API
  * colada por engano) são rejeitados na importação em vez de ignorados em silêncio.
  */
-export const ExportV1Schema = z
-  .object({
-    schemaVersion: z.literal(1),
-    exportedAt: z.string(),
-    project: z
-      .object({
-        id: z.string().min(1),
-        title: z.string(),
-        prompt: z.string(),
-        language: z.string(),
-        createdAt: z.string(),
-      })
-      .strict(),
-    generation: z
-      .object({
-        provider: z.string().optional(),
-        model: z.string().optional(),
-        promptsVersion: z.string(),
-      })
-      .strict(),
-    /** Status por artefato que ainda não tem conteúdo (ex.: PENDING/FAILURE). */
-    status: z.record(z.string(), AIStatus),
-    artifacts: z.array(Artifact),
-    epics: z.array(Epic),
-  })
-  .strict();
+export const ExportV1Schema = z.strictObject({
+  schemaVersion: z.literal(1),
+  exportedAt: z.string(),
+  project: z.strictObject({
+    id: z.string().min(1),
+    title: z.string(),
+    prompt: z.string(),
+    language: z.string(),
+    createdAt: z.string(),
+  }),
+  generation: z.strictObject({
+    provider: z.string().optional(),
+    model: z.string().optional(),
+    promptsVersion: z.string(),
+  }),
+  /** Status por artefato que ainda não tem conteúdo (ex.: PENDING/FAILURE). */
+  status: z.record(z.string(), AIStatus),
+  artifacts: z.array(Artifact),
+  epics: z.array(Epic),
+});
 
 export type ExportV1 = z.infer<typeof ExportV1Schema>;
 
 // ── v2: o conteúdo dos documentos e o BDD são objetos tipados (v1 guardava a string JSON do modelo) ──
 
 const artifact = <K extends string, C extends z.ZodType>(kind: K, content: C) =>
-  z.object({ kind: z.literal(kind), content, status: AIStatus }).strict();
+  z.strictObject({ kind: z.literal(kind), content, status: AIStatus });
 
 const ArtifactV2 = z.discriminatedUnion("kind", [
   artifact("expandedPrompt", ExpandedPromptSchema),
@@ -102,11 +90,11 @@ const EpicV2 = Epic.extend({ bdd: BddSchema.optional() });
 export const ExportV2Schema = ExportV1Schema.extend({
   schemaVersion: z.literal(2),
   generation: ExportV1Schema.shape.generation.extend({
-    usage: z.object({ inputTokens: z.number(), outputTokens: z.number() }).strict().optional(),
+    usage: z.strictObject({ inputTokens: z.number(), outputTokens: z.number() }).optional(),
   }),
   artifacts: z.array(ArtifactV2),
   epics: z.array(EpicV2),
-}).strict();
+});
 
 export type ExportV2 = z.infer<typeof ExportV2Schema>;
 
@@ -128,6 +116,6 @@ export const ExportV3Schema = ExportV2Schema.extend({
   source: ProjectSourceSchema.optional(),
   epics: z.array(EpicV3),
   support: DecisionSupportSchema.optional(),
-}).strict();
+});
 
 export type ExportV3 = z.infer<typeof ExportV3Schema>;

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { IncompleteResponseError, type OutputIssue } from "../../domain/errors.js";
 import { findJunk } from "../../json.js";
-import { describeIssues, issuesOf, pathText } from "../../ports/generation/structured.js";
+import { invalidResponse, issuesOf } from "../../ports/generation/structured.js";
 
 type Path = (string | number)[];
 
@@ -65,7 +65,8 @@ export async function repair<T>(schema: z.ZodType<T>, value: unknown, redo: Redo
     for (const issue of issues) {
       const path = unitOf(issue.path);
       if (path.length === 0) throw error(issues, value);
-      units.set(JSON.stringify(path), { path, issues: [...(units.get(JSON.stringify(path))?.issues ?? []), issue] });
+      const key = JSON.stringify(path);
+      units.set(key, { path, issues: [...(units.get(key)?.issues ?? []), issue] });
     }
     const ordered = [...units.values()].sort((a, b) => (b.path.at(-1)! > a.path.at(-1)! ? 1 : -1));
     for (const { path, issues: why } of ordered) {
@@ -81,21 +82,15 @@ export async function repair<T>(schema: z.ZodType<T>, value: unknown, redo: Redo
     }
     // Último round: o que ainda não serve é descartado quando é item de lista com irmãos.
     if (round === rounds - 1) {
-      const left = validate(schema, value);
-      if (!left.ok) {
-        for (const { path } of ordered) {
-          const parent = read(value, path.slice(0, -1));
-          const stillBad = !validate(schemaAt(schema, path)!, read(value, path)).ok;
-          if (stillBad && typeof path.at(-1) === "number" && Array.isArray(parent) && parent.length > 1)
-            write(value, path, undefined, true);
-        }
+      for (const { path } of ordered) {
+        const parent = read(value, path.slice(0, -1));
+        const stillBad = !validate(schemaAt(schema, path)!, read(value, path)).ok;
+        if (stillBad && typeof path.at(-1) === "number" && Array.isArray(parent) && parent.length > 1)
+          write(value, path, undefined, true);
       }
     }
   }
   throw error(issues, value);
 }
 
-const error = (issues: OutputIssue[], value: unknown) =>
-  Object.assign(new IncompleteResponseError(describeIssues(issues), JSON.stringify(value)), { issues, value });
-
-export { describeIssues, pathText };
+const error = (issues: OutputIssue[], value: unknown) => invalidResponse(issues, value, JSON.stringify(value));

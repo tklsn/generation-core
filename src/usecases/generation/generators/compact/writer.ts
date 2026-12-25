@@ -27,10 +27,11 @@ export function writer(say: Say, state: PipelineState) {
   };
 
   /**
-   * Todos os itens que o modelo der, sem teto. `min` é só o piso: abaixo dele, pede mais, informando o que
-   * já veio, até o modelo não ter nada novo. Sem nenhum item, falha (o pipeline retenta).
+   * Todos os itens que o modelo der, sem teto. `min` vai na pergunta e é só o piso: abaixo dele, pede mais,
+   * informando o que já veio, até o modelo não ter nada novo. Sem nenhum item, falha (o pipeline retenta).
    */
-  async function items(topic: Topic, question: string, min: number): Promise<string[]> {
+  async function items(topic: Topic, request: string, min: number): Promise<string[]> {
+    const question = ask(`${request} MÍNIMO: ${min}.`);
     const shots = SHOTS[topic] as Shot[];
     const found = parseLines(await send(shots, question), shots);
     while (found.length < min) {
@@ -43,14 +44,14 @@ export function writer(say: Say, state: PipelineState) {
     return found;
   }
 
-  async function text(topic: Topic, question: string): Promise<string> {
-    const answer = (await send(SHOTS[topic] as Shot[], question)).trim().split(/\n\s*\n/)[0]!;
+  async function text(topic: Topic, request: string): Promise<string> {
+    const answer = (await send(SHOTS[topic] as Shot[], ask(request))).trim().split(/\n\s*\n/)[0]!;
     const value = answer.replace(/\s*\n\s*/g, " ").trim();
     if (!value) throw new IncompleteResponseError(`resposta vazia para "${topic}"`);
     return value;
   }
 
-  return { ask, items, text };
+  return { items, text };
 }
 
 export type Writer = ReturnType<typeof writer>;

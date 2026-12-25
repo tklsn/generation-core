@@ -1,9 +1,10 @@
 import { PromptLocaleNotAvailableError, PromptNotFoundError } from "../domain/errors.js";
 import type { FunctionDefinition, PromptLocale } from "../domain/generation/types.js";
 import { prompts as ptBR } from "./v1/pt-BR/prompts.js";
-import { z } from "zod";
+import type { z } from "zod";
 import { OUTPUTS } from "../domain/generation/schemas.js";
 import type { PromptCatalog, PromptTemplate } from "../ports/generation/PromptCatalog.js";
+import { toolFor } from "../ports/generation/structured.js";
 
 export const PROMPTS_VERSION = "v1";
 
@@ -44,17 +45,14 @@ export const v1Catalog: PromptCatalog = {
 const render = (template: PromptTemplate, params: Record<string, string>) =>
   [template.header, ...(template.loop ?? [])].map((part) => interpolate(part, params)).join("\n\n");
 
-// Perfil para modelos pequenos: regras curtas, sem pedir "profundidade máxima" (que gera enchimento e repetição).
 export function listPromptKeys(): string[] {
   return Object.keys(ptBR);
 }
 
 /** Tool (nome, descrição e JSON Schema) do passo, gerada do schema zod. */
 export function getToolDefinition(key: string): FunctionDefinition | undefined {
-  const output = (OUTPUTS as Record<string, { name: string; description: string; schema: z.ZodType }>)[key];
-  if (!output) return undefined;
-  const { $schema: _, ...parameters } = z.toJSONSchema(output.schema) as Record<string, unknown>;
-  return { name: output.name, ...(output.description ? { description: output.description } : {}), parameters };
+  const output = (OUTPUTS as Partial<Record<string, { name: string; description: string; schema: z.ZodType }>>)[key];
+  return output && toolFor(output.schema, output);
 }
 
 /**

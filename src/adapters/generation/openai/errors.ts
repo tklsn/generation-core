@@ -11,7 +11,6 @@ export function isTransient(error: unknown): boolean {
   return false;
 }
 
-export const statusOf = (error: unknown) => (error instanceof OpenAI.APIError ? error.status : undefined);
 // Partes do pedido que dá para tirar quando o servidor reclama delas.
 export const REMOVABLE = {
   stream_options: /stream_options|include_usage/,
@@ -21,9 +20,9 @@ export const REMOVABLE = {
 
 /** O servidor recusou o formato do pedido (o OpenRouter usa 404 quando nenhum endpoint aceita o parâmetro). */
 export function isRejectedRequest(error: unknown): boolean {
-  const status = statusOf(error);
-  if (status === 400 || status === 422) return true;
-  return status === 404 && /tool|response_format|parameter/i.test((error as Error).message);
+  if (!(error instanceof OpenAI.APIError)) return false;
+  if (error.status === 400 || error.status === 422) return true;
+  return error.status === 404 && /tool|response_format|parameter/i.test(error.message);
 }
 
 /** Em saída estruturada, recusa e corte por tokens são erros próprios (senão viram "JSON inválido"). */

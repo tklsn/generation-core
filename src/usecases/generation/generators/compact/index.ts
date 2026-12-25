@@ -1,12 +1,10 @@
-import { describeIssues } from "../../../../ports/generation/structured.js";
 import { IncompleteResponseError } from "../../../../domain/errors.js";
+import { describeIssues } from "../../../../json.js";
 import { validate } from "../../validate.js";
 import type { Generator } from "../types.js";
 import { DOCUMENTS } from "./documents.js";
 import { bdd, userStories } from "./epics.js";
 import { writer } from "./writer.js";
-
-export { parseLines } from "./text.js";
 
 /**
  * Perfil "compact", para modelo minúsculo (medido com granite4:350m). Ele não preenche JSON nem segue

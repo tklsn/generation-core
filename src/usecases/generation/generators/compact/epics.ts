@@ -14,14 +14,14 @@ const topics = (epic: Epic) =>
 export async function bdd(w: Writer, epic: Epic) {
   return {
     features: await each(topics(epic), async ({ name, area }) => {
-      const actions = await w.items("actions", w.ask(`ÁREA: ${area}. LISTAR: ações do usuário. MÍNIMO: 3.`), 3);
+      const actions = await w.items("actions", `ÁREA: ${area}. LISTAR: ações do usuário.`, 3);
       return {
         name,
         scenarios: await each(actions, async (action) => ({
           title: action,
           given: [`o usuário está na área "${epic.name}"`],
           when: [`o usuário ${lower(action.replace(/^(o )?usuário /i, ""))}`],
-          then: [await w.text("result", w.ask(`AÇÃO: ${action}. RESULTADO NA TELA: 1 frase.`))],
+          then: [await w.text("result", `AÇÃO: ${action}. RESULTADO NA TELA: 1 frase.`)],
         })),
       };
     }),
@@ -31,7 +31,7 @@ export async function bdd(w: Writer, epic: Epic) {
 export async function userStories(w: Writer, epic: Epic) {
   const wishes: string[] = [];
   for (const { area } of topics(epic)) {
-    const found = await w.items("wishes", w.ask(`ÁREA: ${area}. LISTAR: desejos do usuário. MÍNIMO: 5.`), 5);
+    const found = await w.items("wishes", `ÁREA: ${area}. LISTAR: desejos do usuário.`, 5);
     wishes.push(...fresh(found, wishes));
   }
   return {
@@ -41,8 +41,8 @@ export async function userStories(w: Writer, epic: Epic) {
       return {
         title: upper(action),
         description: `Como usuário, quero ${action}, na área "${epic.name}".`,
-        acceptanceCriteria: (await w.items("criteria", w.ask(`${about} LISTAR: critérios. MÍNIMO: 3.`), 3)).join("\n"),
-        subtasks: await w.items("subtasks", w.ask(`${about} LISTAR: tarefas de programação. MÍNIMO: 3.`), 3),
+        acceptanceCriteria: (await w.items("criteria", `${about} LISTAR: critérios.`, 3)).join("\n"),
+        subtasks: await w.items("subtasks", `${about} LISTAR: tarefas de programação.`, 3),
       };
     }),
   };

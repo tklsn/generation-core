@@ -1,10 +1,11 @@
 import { z } from "zod";
 import { IncompleteResponseError } from "../../../domain/errors.js";
 import type { ChatMessage } from "../../../domain/generation/types.js";
-import { chatStructured, describeIssues, pathText } from "../../../ports/generation/structured.js";
+import { describeIssues, pathText } from "../../../json.js";
+import { chatStructured } from "../../../ports/generation/structured.js";
 import { getPrompt } from "../../../prompts/index.js";
 import { repair } from "../validate.js";
-import type { Generation, Generator } from "./types.js";
+import type { Generator } from "./types.js";
 
 const langInstruction = (language: string) => `Você deve retornar os resultados no seguinte idioma: ${language}`;
 
@@ -30,7 +31,7 @@ export const generateStructured: Generator = async ({
   feedback,
   prompts,
   params,
-}: Generation) => {
+}) => {
   // O `loop` do prompt já está dentro do header (ver prompts/index.ts).
   const header = getPrompt(
     step.promptRef,
