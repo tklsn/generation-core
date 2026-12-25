@@ -17,6 +17,8 @@ export interface CreateProviderOptions {
   apiKey?: string | null;
   /** Sobrescreve a URL padrão (ex.: Ollama/LM Studio em outra máquina). */
   baseURL?: string;
+  /** Cabeçalhos somados aos do provedor (ex.: `HTTP-Referer` e `X-Title`, que identificam o app no OpenRouter). */
+  defaultHeaders?: Record<string, string>;
   fetch?: typeof fetch;
   retryDelayMs?: number;
 }
@@ -38,21 +40,26 @@ const LOCAL = {
 const CONFIG: Record<ProviderName, Config> = {
   openai: { structuredMode: "structured_outputs", normalizeModel: (m) => m.replace("openai/", "") },
   anthropic: { structuredMode: "tools", defaultHeaders: { "anthropic-version": "2023-06-01" } },
-  openrouter: {
-    structuredMode: "tools",
-    defaultHeaders: { "HTTP-Referer": "https://github.com/tklsn/deck", "X-Title": "Deck" },
-  },
+  openrouter: { structuredMode: "tools" },
   ollama: LOCAL,
   lmstudio: LOCAL,
 };
 
-export function createProvider({ provider, apiKey, baseURL, fetch, retryDelayMs }: CreateProviderOptions): Provider {
+export function createProvider({
+  provider,
+  apiKey,
+  baseURL,
+  defaultHeaders,
+  fetch,
+  retryDelayMs,
+}: CreateProviderOptions): Provider {
   // Servidores locais ignoram a chave, mas o SDK exige uma.
   const local = CONFIG[provider] === LOCAL;
   return new OpenAICompatibleProvider({
     ...CONFIG[provider],
     baseURL: baseURL ?? PROVIDER_URLS[provider],
     apiKey: local ? provider : (apiKey ?? ""),
+    defaultHeaders: { ...CONFIG[provider].defaultHeaders, ...defaultHeaders },
     fetch,
     retryDelayMs,
   });
