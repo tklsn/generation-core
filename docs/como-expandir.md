@@ -240,7 +240,7 @@ O pacote procura o prompt nesta ordem:
 2. no `prompt` do passo;
 3. nos prompts do pacote.
 
-`%{context}%`, `%{general_instructions}%` (a instrução de idioma) e `%{lang}%` são trocados. Use `prompt` para o texto fixo do app e [`prompts`](../README.md#prompts-e-artefatos-do-app) para textos guardados fora do código.
+`%{context}%`, `%{general_instructions}%` (a instrução de idioma) e `%{lang}%` são trocados. O texto do app vai como foi escrito: o pedido de detalhe no fim só entra nos prompts do pacote. Use `prompt` para o texto fixo do app e [`prompts`](../README.md#prompts-e-artefatos-do-app) para textos guardados fora do código.
 
 ```ts
 import type { PromptCatalog, PromptTemplate } from "@tklsn/generation-core";
@@ -290,7 +290,24 @@ As mensagens de erro do pacote continuam em português, inclusive os motivos env
 
 ## Geração avulsa
 
-`generateArtifact` gera um artefato fora do projeto, com `schema`, `check`, `filters`, `profile`, `texts` e `locale`. Não lê nem grava estado, e **lança** o erro se todas as tentativas falharem.
+`generateArtifact` gera um artefato fora do projeto, com o mesmo tratamento dos passos: saída estruturada, reparo só do campo ou item com problema, retentativas e a resposta ruim devolvida ao modelo. Não lê nem grava estado, devolve `{ value, usage }` e **lança** o erro se todas as tentativas falharem.
+
+Obrigatórios: `provider`, `model`, `promptRef`, `schema` e `context` (entra em `%{context}%`). Opcionais:
+
+| Opção                                            | Para que serve                                                                                    |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------- |
+| `prompt`, `prompts`                              | texto do prompt, ou o catálogo do app                                                             |
+| `params`                                         | outros `%{nome}%` do prompt; não substituem `context`, `general_instructions` nem `lang`          |
+| `language`                                       | idioma da saída (padrão: `"pt-BR"`)                                                               |
+| `name`                                           | nome da tool enviada ao modelo (padrão: o fim de `promptRef`, com `_` no lugar dos outros sinais) |
+| `description`                                    | descrição da tool (padrão: vazia)                                                                 |
+| `keyList`                                        | campo de lista, de itens com `name`, que o perfil `compact` completa com uma segunda pergunta     |
+| `onProgress`                                     | texto parcial; sem ele, a primeira resposta é pedida sem streaming                                |
+| `onUsage`                                        | tokens de cada requisição, inclusive das retentativas e dos reparos                               |
+| `maxRetries`, `retryDelayMs`                     | [retentativas](../README.md#retentativas)                                                         |
+| `onError`                                        | chamado a cada tentativa que falha; `key` é o `promptRef`                                         |
+| `signal`                                         | [cancelamento](../README.md#cancelar)                                                             |
+| `check`, `filters`, `profile`, `texts`, `locale` | os mesmos dos passos e do pipeline, descritos acima                                               |
 
 ```ts
 import { generateArtifact } from "@tklsn/generation-core";
@@ -321,11 +338,7 @@ const file = exportProject(state);
 const copy = importProject(file, { workflow });
 ```
 
-- Com `extras`, ou com campos a mais em documentos e BDD, o arquivo sai na versão 4. Um app com versão anterior do pacote recusa o v4 e pede para atualizar.
-- Os `extras` vão inteiros para o arquivo exportado. Não guarde segredos neles.
-- Com `{ workflow }`, o conteúdo é conferido pelo `schema` de cada passo. O `check` não roda.
-
-O formato está em [formato-do-projeto.md](formato-do-projeto.md#v4-projetos-com-passos-do-app).
+Os `extras` vão inteiros para o arquivo exportado, que sai na versão 4: não guarde segredos neles. Com `{ workflow }`, o conteúdo é conferido na importação. As regras estão em [formato-do-projeto.md](formato-do-projeto.md#v4-projetos-com-passos-do-app).
 
 ## Refazer um passo
 

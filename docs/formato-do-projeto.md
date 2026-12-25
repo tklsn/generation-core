@@ -22,6 +22,9 @@ Nunca vão: chaves de API, dados de quem usa o app, preços, margens e créditos
 
 - **O formato é `strict`.** Campo desconhecido é erro, não perda silenciosa. Campo novo no formato exige versão nova. A exceção é o que é do app, no v4.
 - **Leitura:** v1 a v4. **Escrita:** v3 ou v4. Um app com o pacote anterior a 0.3.0 recusa o v3 e pede para atualizar.
+- **Versões antigas:** a v1 (0.1.x) guardava documentos e BDD como a string JSON do modelo; o import converte e, se um documento não bater com o formato, o erro aponta o campo. A v2 tinha só documentos e BDD como objetos tipados. `ExportV1Schema` e `ExportV2Schema` servem só para ler. `parseDocument` e `parseDocuments` leem documentos guardados como string, úteis para migrar dados salvos.
+- **Erros:** versão desconhecida lança `UnsupportedSchemaVersionError`; arquivo inválido ou com campo extra, `InvalidExportError` com o caminho do campo.
+- **Os campos são copiados um a um** do estado (nunca `...state`), então uma chave de API guardada nele por engano não vai para o arquivo.
 - **Importar cria um projeto novo.** Os ids são trocados e o antigo fica em `originalId`; os vínculos de `support` seguem os ids novos. `preserveIds: true` mantém os do arquivo.
 - **Vínculos são conferidos:** a opção escolhida, as notas e as premissas só podem apontar para itens que estão no arquivo.
 
@@ -38,8 +41,8 @@ Nunca vão: chaves de API, dados de quem usa o app, preços, margens e créditos
 - `content` é qualquer JSON e não é alterado, nem quando os ids são trocados.
 - O conteúdo dos extras e os campos a mais vão para o arquivo como estão: o app não pode guardar segredos neles.
 - **Um app com um pacote sem suporte ao v4 recusa o arquivo** e pede para atualizar.
-- **Cada app precisa salvar `extras` no próprio banco**, do projeto e de cada épico. Sem isso, eles se perdem ao importar.
-- Sem opções, `importProject` devolve os extras como vieram. Com `importProject(json, { workflow })`, o `schema` de cada passo confere os extras que o workflow conhece, os documentos e o BDD; o que não bate é `InvalidExportError`. Isso vale também para v1 a v3: se o app tornou um campo obrigatório, um arquivo sem ele é recusado.
+- **Cada app precisa [salvar `extras`](como-expandir.md#salvar-exportar-e-importar) no próprio banco.**
+- Sem opções, `importProject` devolve os extras como vieram. Com `importProject(json, { workflow })`, o `schema` de cada passo confere os extras que o workflow conhece, os documentos e o BDD; o que não bate é `InvalidExportError`. O `check` não roda. Isso vale também para v1 a v3: se o app tornou um campo obrigatório, um arquivo sem ele é recusado.
 
 ## O que cada app não guarda
 
