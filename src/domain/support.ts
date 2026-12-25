@@ -5,13 +5,12 @@ import { z } from "zod";
 export const PROJECT_APPS = ["deck", "sofia", "castor", "foz"] as const;
 export type ProjectApp = (typeof PROJECT_APPS)[number];
 
-/** Quem gerou o arquivo e o id do projeto lá. */
 export const ProjectSourceSchema = z.strictObject({ app: z.enum(PROJECT_APPS), projectId: z.string().min(1) });
 export type ProjectSource = z.infer<typeof ProjectSourceSchema>;
 
-/** Quem escreveu o item e o trecho do documento de onde ele saiu. */
+const origin = z.enum(["USER", "AI"]);
 const provenance = {
-  origin: z.enum(["USER", "AI"]),
+  origin,
   artifact: z.string().optional(),
   quote: z.string().optional(),
 };
@@ -21,8 +20,7 @@ const id = z.string().min(1);
 const Option = z.strictObject({
   id,
   label: z.string().min(1),
-  origin: z.enum(["USER", "AI"]),
-  /** Está na matriz de decisão. */
+  origin,
   inMatrix: z.boolean(),
   details: z
     .strictObject({
@@ -51,7 +49,6 @@ const Score = z.strictObject({
   confirmed: z.boolean(),
 });
 
-/** A matriz como estava no momento da decisão. */
 const RankingSnapshot = z.strictObject({
   at: z.string(),
   criteria: z.array(Criterion),
@@ -80,7 +77,8 @@ const Decision = z
   .superRefine((d, ctx) => {
     const options = new Set(d.options.map((o) => o.id));
     const criteria = new Set(d.criteria.map((c) => c.id));
-    if (d.chosenOptionId ? !options.has(d.chosenOptionId) : d.state === "DECIDED")
+    const validChoice = d.chosenOptionId ? options.has(d.chosenOptionId) : d.state === "OPEN";
+    if (!validChoice)
       ctx.addIssue({ code: "custom", path: ["chosenOptionId"], message: "A escolha não está entre as opções" });
     if (d.scores.some((s) => !options.has(s.optionId) || !criteria.has(s.criterionId)))
       ctx.addIssue({ code: "custom", path: ["scores"], message: "Nota de uma opção ou critério que não existe" });
@@ -90,10 +88,8 @@ const Assumption = z.strictObject({
   id,
   text: z.string().min(1),
   state: z.enum(["SUGGESTED", "OPEN", "VALIDATED", "INVALIDATED"]),
-  /** Por que está neste estado. */
   reason: z.string().optional(),
   ...provenance,
-  /** Decisões e documentos que dependem dela. */
   links: z.array(
     z.strictObject({
       decisionId: id.optional(),

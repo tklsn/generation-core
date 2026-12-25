@@ -14,17 +14,15 @@ import {
 import { DecisionSupportSchema, type DecisionSupport, type ProjectApp } from "../domain/support.js";
 import {
   CURRENT_SCHEMA_VERSION,
+  type ExportV2,
   ExportV1Schema,
   ExportV2Schema,
+  type ExportV3,
   ExportV3Schema,
   SUPPORTED_SCHEMA_VERSIONS,
-  type ExportV1,
-  type ExportV2,
-  type ExportV3,
 } from "./schema.js";
 
-export { CURRENT_SCHEMA_VERSION, ExportV1Schema, ExportV2Schema, ExportV3Schema, SUPPORTED_SCHEMA_VERSIONS };
-export type { ExportV1, ExportV2, ExportV3 };
+export * from "./schema.js";
 
 const SCHEMA_OF: Record<DocumentKind, z.ZodType> = {
   expandedPrompt: ExpandedPromptSchema,
@@ -42,7 +40,6 @@ function parseJson(text: string, message: string): unknown {
   }
 }
 
-/** Vários documentos de uma vez (ex.: as colunas de um projeto guardado em string); ignora os ausentes. */
 export function parseDocuments(texts: Partial<Record<DocumentKind, string | undefined>>): Documents {
   const documents: Record<string, unknown> = {};
   for (const kind of DOCUMENT_KINDS) {
@@ -173,7 +170,6 @@ function parseBdd(json: string): Bdd {
   return parseExport(BddSchema, parseJson(json, "O BDD de um épico não é um JSON válido."));
 }
 
-/** Troca os ids do apoio à decisão e as referências entre eles. */
 function withNewIds(support: DecisionSupport): DecisionSupport {
   const ids = new Map<string, string>();
   const rename = (id: string) => ids.get(id) ?? ids.set(id, crypto.randomUUID()).get(id)!;
@@ -186,28 +182,30 @@ function withNewIds(support: DecisionSupport): DecisionSupport {
 const stripUndefined = <T extends object>(o: T): T =>
   Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T;
 
-/**
- * Lê um export. Primeiro confere só `schemaVersion` (erro claro para versões
- * desconhecidas), depois valida o resto com zod.
- */
-export function importProject(json: unknown, opts: ImportOptions = {}): PipelineState {
-  if (typeof json === "string") json = parseJson(json, "O arquivo não é um JSON válido.");
+function readExport(json: unknown): ExportV3 {
   if (typeof json !== "object" || json === null || !("schemaVersion" in json)) {
     throw new InvalidExportError("Arquivo de exportação inválido: falta o campo `schemaVersion`.");
   }
-  const version = (json as { schemaVersion: unknown }).schemaVersion;
-  if (!(SUPPORTED_SCHEMA_VERSIONS as readonly unknown[]).includes(version)) {
-    throw new UnsupportedSchemaVersionError(version);
+  switch (json.schemaVersion) {
+    case 1:
+      return { ...upgradeV1(json), schemaVersion: 3 };
+    case 2:
+      return { ...parseExport(ExportV2Schema, json), schemaVersion: 3 };
+    case 3:
+      return parseExport(ExportV3Schema, json);
+    default:
+      throw new UnsupportedSchemaVersionError(json.schemaVersion);
   }
+}
 
-  const data: ExportV3 =
-    version === 3
-      ? parseExport(ExportV3Schema, json)
-      : { ...(version === 1 ? upgradeV1(json) : parseExport(ExportV2Schema, json)), schemaVersion: 3 };
+export function importProject(json: unknown, opts: ImportOptions = {}): PipelineState {
+  const data = readExport(typeof json === "string" ? parseJson(json, "O arquivo não é um JSON válido.") : json);
 
   const keep = opts.preserveIds === true;
-  const ids = <T extends { id: string }>(x: T): { id: string; originalId?: string } =>
-    keep ? { id: x.id } : { id: crypto.randomUUID(), originalId: x.id };
+  const withId = <T extends { id: string }>({ id, ...rest }: T) => ({
+    ...(keep ? { id } : { id: crypto.randomUUID(), originalId: id }),
+    ...rest,
+  });
 
   const documents: Record<string, unknown> = {};
   const status: PipelineState["status"] = { ...(data.status as PipelineState["status"]) };
@@ -216,35 +214,16 @@ export function importProject(json: unknown, opts: ImportOptions = {}): Pipeline
     status[a.kind] = a.status;
   }
 
-  const epics = data.epics.map<Epic>((e) =>
+  const epics = data.epics.map<Epic>(({ priorities, userStories, ...epic }) =>
     stripUndefined({
-      ...ids(e),
-      name: e.name,
-      description: e.description,
-      features: e.features,
-      bdd: e.bdd,
-      status: e.status,
-      priorities: e.priorities,
-      userStories: e.userStories.map((s) =>
-        stripUndefined({
-          ...ids(s),
-          title: s.title,
-          description: s.description,
-          acceptanceCriteria: s.acceptanceCriteria,
-          subtasks: s.subtasks,
-          priority: s.priority,
-          progress: s.progress,
-        }),
-      ),
+      ...withId(epic),
+      priorities,
+      userStories: userStories.map((story) => stripUndefined(withId(story))),
     }),
   );
 
   return stripUndefined({
-    ...ids(data.project),
-    title: data.project.title,
-    prompt: data.project.prompt,
-    language: data.project.language,
-    createdAt: data.project.createdAt,
+    ...withId(data.project),
     provider: data.generation.provider,
     model: data.generation.model,
     usage: data.generation.usage,

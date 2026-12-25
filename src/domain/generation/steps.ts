@@ -9,9 +9,9 @@ import type { AIStatus, ArtifactKind, DocumentKind, Epic, PipelineState, UserSto
  */
 export type ContextMode = "accumulated" | "previous";
 
-export type DocumentInput = "prompt" | DocumentKind;
+type DocumentInput = "prompt" | DocumentKind;
 
-export interface DocumentStep {
+interface DocumentStep {
   kind: DocumentKind;
   promptRef: string;
   accumulated: DocumentInput[];
@@ -54,21 +54,21 @@ export const DOCUMENT_STEPS: DocumentStep[] = [
 
 export const DOCUMENT_KINDS = DOCUMENT_STEPS.map((s) => s.kind);
 
-export const EPICS_STEP = {
+const EPICS_STEP = {
   promptRef: "sofia:starter:epic-map",
   accumulated: ["prompt", ...DOCUMENT_KINDS] as DocumentInput[],
   previous: ["expandedPrompt"] as DocumentInput[],
 };
 
-export type EpicInput = "description" | "features" | "bdd";
+type EpicInput = "description" | "features" | "bdd";
 
-export const USER_STORIES_STEP = {
+const USER_STORIES_STEP = {
   promptRef: "sofia:starter:user-stories",
   accumulated: ["description", "features", "bdd"] as EpicInput[],
   previous: ["description"] as EpicInput[],
 };
 
-export const BDD_STEP = {
+const BDD_STEP = {
   promptRef: "sofia:starter:map-bdd",
   accumulated: ["description", "features"] as EpicInput[],
   previous: ["description"] as EpicInput[],
@@ -78,28 +78,25 @@ export const BDD_STEP = {
 export interface Step {
   kind: ArtifactKind;
   epicId?: string;
-  /** Onde o status deste passo mora: `statuses[kind]`. */
   statuses: Partial<Record<ArtifactKind, AIStatus>>;
   promptRef: string;
-  /** Nome e descrição da tool enviados ao modelo, e o schema zod que valida e tipa a saída. */
   name: string;
   description: string;
   schema: z.ZodType;
   context: (mode: ContextMode) => string;
-  /** Grava no estado o objeto já validado. */
   save: (value: unknown) => void;
 }
 
-/** Chave do passo em `state.errors`. */
 export const stepKey = ({ kind, epicId }: Step) => (epicId ? `${kind}:${epicId}` : kind);
 
-const text = (v: unknown) => (typeof v === "object" && v !== null && !Array.isArray(v) ? JSON.stringify(v) : v);
+function contextPart(value: unknown): unknown {
+  if (Array.isArray(value)) return value.join("\n");
+  if (typeof value === "object" && value !== null) return JSON.stringify(value);
+  return value;
+}
 
 function joinContext(parts: unknown[]): string {
-  return parts
-    .map((v) => text(Array.isArray(v) ? v.join("\n") : v))
-    .filter(Boolean)
-    .join("\n\n");
+  return parts.map(contextPart).filter(Boolean).join("\n\n");
 }
 
 const output = (promptRef: string) => OUTPUTS[promptRef as keyof typeof OUTPUTS];
@@ -123,21 +120,17 @@ function projectStep(
 function saveEpics(state: PipelineState, value: EpicList) {
   state.epics = value.epics.map<Epic>((e) => ({
     id: crypto.randomUUID(),
-    name: e.name,
-    description: e.description,
-    features: e.features,
+    ...e,
     userStories: [],
     status: {},
   }));
 }
 
 function readStories(value: StoryList): UserStory[] {
-  return value.user_stories.map((s) => ({
+  return value.user_stories.map(({ subtasks, ...story }) => ({
     id: crypto.randomUUID(),
-    title: s.title,
-    description: s.description,
-    acceptanceCriteria: s.acceptanceCriteria,
-    ...(s.subtasks.length > 0 ? { subtasks: s.subtasks } : {}),
+    ...story,
+    ...(subtasks.length > 0 ? { subtasks } : {}),
   }));
 }
 

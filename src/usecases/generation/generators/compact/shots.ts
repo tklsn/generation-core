@@ -4,8 +4,7 @@
  * Itens de exemplo específicos do assunto dele (nada genérico como "Relatórios"), pois repetição do exemplo é descartada.
  */
 
-/** Exemplo resolvido: [pergunta, resposta]. */
-export type Shot = [string, string];
+export type Shot = [question: string, answer: string];
 
 const list = (...items: string[]) => items.map((item, i) => `${i + 1}. ${item}`).join("\n");
 

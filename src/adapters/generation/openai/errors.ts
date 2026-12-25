@@ -17,6 +17,7 @@ export const REMOVABLE = {
   system: /system role|role.{0,20}system|system (message|prompt|instruction)|developer instruction/i,
   parallel_tool_calls: /parallel_tool_calls/,
 };
+export type RemovablePart = keyof typeof REMOVABLE;
 
 /** O servidor recusou o formato do pedido (o OpenRouter usa 404 quando nenhum endpoint aceita o parâmetro). */
 export function isRejectedRequest(error: unknown): boolean {

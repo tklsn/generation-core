@@ -35,7 +35,6 @@ const LOCAL = {
   chatSampling: { temperature: 0.2, max_tokens: 2048 },
 };
 
-/** Mesma configuração que o D.E.C.K usa hoje (`createLLMAdapter`). */
 const CONFIG: Record<ProviderName, Config> = {
   openai: { structuredMode: "structured_outputs", normalizeModel: (m) => m.replace("openai/", "") },
   anthropic: { structuredMode: "tools", defaultHeaders: { "anthropic-version": "2023-06-01" } },

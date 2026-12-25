@@ -25,7 +25,6 @@ function strictNode(node: unknown): unknown {
   return out;
 }
 
-/** Schema de uma tool no formato estrito de structured outputs: sem chaves extras e sem palavras-chave não suportadas. */
 export function toStrictSchema(tool: FunctionDefinition): Schema {
   return strictNode(tool.parameters) as Schema;
 }

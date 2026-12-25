@@ -10,7 +10,6 @@ import {
 } from "../domain/generation/schemas.js";
 import { DecisionSupportSchema, EpicPrioritySchema, ProjectSourceSchema } from "../domain/support.js";
 
-/** Versão atual do formato de exportação. */
 export const CURRENT_SCHEMA_VERSION = 3;
 export const SUPPORTED_SCHEMA_VERSIONS = [1, 2, 3] as const;
 
@@ -31,7 +30,6 @@ const Epic = z.strictObject({
   name: z.string(),
   description: z.string(),
   features: z.array(z.string()),
-  /** JSON do BDD como veio do modelo; os cenários vivem dentro dele. */
   bdd: z.string().optional(),
   status: z.strictObject({ userStories: AIStatus.optional(), bdd: AIStatus.optional() }),
   userStories: z.array(UserStory),
@@ -39,7 +37,6 @@ const Epic = z.strictObject({
 
 const Artifact = z.strictObject({
   kind: DocumentKind,
-  /** JSON devolvido pelo modelo (string), como o D.E.C.K guarda. */
   content: z.string(),
   status: AIStatus,
 });
@@ -71,8 +68,6 @@ export const ExportV1Schema = z.strictObject({
 
 export type ExportV1 = z.infer<typeof ExportV1Schema>;
 
-// ── v2: o conteúdo dos documentos e o BDD são objetos tipados (v1 guardava a string JSON do modelo) ──
-
 const artifact = <K extends string, C extends z.ZodType>(kind: K, content: C) =>
   z.strictObject({ kind: z.literal(kind), content, status: AIStatus });
 
@@ -97,8 +92,6 @@ export const ExportV2Schema = ExportV1Schema.extend({
 });
 
 export type ExportV2 = z.infer<typeof ExportV2Schema>;
-
-// ── v3: o que os apps da família (D.E.C.K, SofIA, Castor e Foz) trocam além do que o pipeline gera ──
 
 const EpicV3 = EpicV2.extend({
   priorities: z.array(EpicPrioritySchema).optional(),

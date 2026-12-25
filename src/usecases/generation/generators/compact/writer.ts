@@ -3,11 +3,13 @@ import type { ChatMessage, PipelineState } from "../../../../domain/generation/t
 import { SHOTS, type Shot, type Topic } from "./shots.js";
 import { fresh, lower, parseLines } from "./text.js";
 
-/** Manda as mensagens ao modelo e devolve o texto da resposta. */
-export type Say = (messages: ChatMessage[]) => Promise<string>;
+type Say = (messages: ChatMessage[]) => Promise<string>;
 
-export function writer(say: Say, state: PipelineState) {
-  const idea = state.prompt.length > 300 ? `${state.prompt.slice(0, 300)}…` : state.prompt;
+/** Do pedido do usuário, só o começo: o modelo pequeno se perde em texto longo. */
+const MAX_IDEA_LENGTH = 300;
+
+export function createWriter(say: Say, state: PipelineState) {
+  const idea = state.prompt.length > MAX_IDEA_LENGTH ? `${state.prompt.slice(0, MAX_IDEA_LENGTH)}…` : state.prompt;
   const app = `sistema de ${lower(idea.replace(/^(um |uma )?(app|aplicativo|sistema) (de |para )?/i, ""))}`;
   const language = /^pt/i.test(state.language) ? "" : ` Responda no idioma ${state.language}.`;
 
@@ -54,4 +56,4 @@ export function writer(say: Say, state: PipelineState) {
   return { items, text };
 }
 
-export type Writer = ReturnType<typeof writer>;
+export type Writer = ReturnType<typeof createWriter>;

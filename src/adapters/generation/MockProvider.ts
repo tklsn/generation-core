@@ -12,7 +12,6 @@ export interface MockCall {
 
 type Schema = Record<string, unknown> | undefined;
 
-/** Gera um valor mínimo que satisfaz um JSON Schema simples (usado como resposta padrão do mock). */
 export function exampleFromSchema(schema: Schema, name = "campo"): unknown {
   if (!schema) return `exemplo de ${name}`;
   if (Array.isArray(schema.enum) && schema.enum.length > 0) return schema.enum[0];

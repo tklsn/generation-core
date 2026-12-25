@@ -49,7 +49,6 @@ export function listPromptKeys(): string[] {
   return Object.keys(ptBR);
 }
 
-/** Tool (nome, descrição e JSON Schema) do passo, gerada do schema zod. */
 export function getToolDefinition(key: string): FunctionDefinition | undefined {
   const output = (OUTPUTS as Partial<Record<string, { name: string; description: string; schema: z.ZodType }>>)[key];
   return output && toolFor(output.schema, output);

@@ -9,6 +9,8 @@ import type { Generator } from "./types.js";
 
 const langInstruction = (language: string) => `Você deve retornar os resultados no seguinte idioma: ${language}`;
 
+const MAX_CURRENT_LENGTH = 1200;
+
 const fit = (text: string, max: number) => (text.length > max ? `${text.slice(0, max).trimEnd()}…` : text);
 
 const correction = (error: IncompleteResponseError): ChatMessage[] => [
@@ -32,7 +34,6 @@ export const generateStructured: Generator = async ({
   prompts,
   params,
 }) => {
-  // O `loop` do prompt já está dentro do header (ver prompts/index.ts).
   const header = getPrompt(
     step.promptRef,
     {
@@ -72,7 +73,7 @@ export const generateStructured: Generator = async ({
           role: "user",
           content:
             `${header}\n\nO trecho «${pathText(path)}» veio com problema: ${describeIssues(issues)}.\n` +
-            `Valor atual: ${fit(JSON.stringify(current) ?? "ausente", 1200)}\nRefaça somente esse trecho.`,
+            `Valor atual: ${fit(JSON.stringify(current) ?? "ausente", MAX_CURRENT_LENGTH)}\nRefaça somente esse trecho.`,
         },
       ],
       model,

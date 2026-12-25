@@ -4,7 +4,15 @@ import { type ContextMode, DOCUMENT_KINDS, listSteps, type Step, stepKey } from 
 import type { ArtifactKind, DocumentKind, PipelineState } from "../../domain/generation/types.js";
 import type { PromptCatalog } from "../../ports/generation/PromptCatalog.js";
 import type { Provider } from "../../ports/generation/Provider.js";
-import { addUsage, feedbackOf, isRetryable, safely, sleep } from "./attempts.js";
+import {
+  addUsage,
+  DEFAULT_MAX_RETRIES,
+  DEFAULT_RETRY_DELAY_MS,
+  feedbackOf,
+  isRetryable,
+  safely,
+  sleep,
+} from "./attempts.js";
 import { generateCompact } from "./generators/compact/index.js";
 import { generateStructured } from "./generators/structured.js";
 
@@ -46,9 +54,7 @@ export interface AttemptError {
   key: string;
   /** Tentativa que falhou, a partir de 1. */
   attempt: number;
-  /** Total de tentativas permitidas. */
   attempts: number;
-  /** Haverá nova tentativa. */
   willRetry: boolean;
   error: unknown;
 }
@@ -80,6 +86,29 @@ export function createState(input: CreateStateInput): PipelineState {
 
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
+const isDone = (step: Step) => step.statuses[step.kind] === "SUCCESS";
+
+function resetEpicArtifact(state: PipelineState, kind: "userStories" | "bdd", epicId?: string) {
+  for (const epic of state.epics) {
+    if (epicId && epic.id !== epicId) continue;
+    epic.status[kind] = transition(epic.status[kind], "RESET");
+    if (kind === "bdd") delete epic.bdd;
+    else epic.userStories = [];
+  }
+}
+
+function resetDocumentsFrom(state: PipelineState, first: DocumentKind) {
+  for (const kind of DOCUMENT_KINDS.slice(DOCUMENT_KINDS.indexOf(first))) {
+    state.status[kind] = transition(state.status[kind], "RESET");
+    delete state.documents[kind];
+  }
+}
+
+function resetEpics(state: PipelineState) {
+  state.status.epics = transition(state.status.epics, "RESET");
+  state.epics = [];
+}
+
 class Pipeline {
   constructor(private readonly options: PipelineOptions) {}
 
@@ -89,36 +118,25 @@ class Pipeline {
 
     // Erro de um passo já em SUCCESS é resíduo.
     for (const step of listSteps(state)) {
-      if (step.statuses[step.kind] === "SUCCESS") delete state.errors[stepKey(step)];
+      if (isDone(step)) delete state.errors[stepKey(step)];
     }
 
     const tried = new Set<string>();
     for (;;) {
       // A lista é refeita a cada volta: os passos por épico nascem durante a execução.
-      const step = listSteps(state).find((s) => s.statuses[s.kind] !== "SUCCESS" && !tried.has(stepKey(s)));
+      const step = listSteps(state).find((s) => !isDone(s) && !tried.has(stepKey(s)));
       if (!step) return state;
       tried.add(stepKey(step));
-      if (!(await this.execute(state, step, model)) && !step.epicId) return state;
+      const succeeded = await this.execute(state, step, model);
+      if (!succeeded && !step.epicId) return state;
     }
   }
 
   async retry(state: PipelineState, kind: ArtifactKind, epicId?: string): Promise<PipelineState> {
-    if (kind === "userStories" || kind === "bdd") {
-      for (const epic of state.epics) {
-        if (epicId && epic.id !== epicId) continue;
-        epic.status[kind] = transition(epic.status[kind], "RESET");
-        if (kind === "bdd") delete epic.bdd;
-        else epic.userStories = [];
-      }
-    } else {
-      if (kind !== "epics") {
-        for (const k of DOCUMENT_KINDS.slice(DOCUMENT_KINDS.indexOf(kind as DocumentKind))) {
-          state.status[k] = transition(state.status[k], "RESET");
-          delete state.documents[k];
-        }
-      }
-      state.status.epics = transition(state.status.epics, "RESET");
-      state.epics = [];
+    if (kind === "userStories" || kind === "bdd") resetEpicArtifact(state, kind, epicId);
+    else {
+      if (kind !== "epics") resetDocumentsFrom(state, kind);
+      resetEpics(state);
     }
     this.options.onChange?.(state);
     return this.run(state);
@@ -126,8 +144,8 @@ class Pipeline {
 
   /** Um passo com até `maxRetries` retentativas. `onChange` fica fora do `try`: falha ao salvar não refaz a geração. */
   private async execute(state: PipelineState, step: Step, model: string): Promise<boolean> {
-    const max = this.options.maxRetries ?? 2;
-    const delay = this.options.retryDelayMs ?? 1500;
+    const maxRetries = this.options.maxRetries ?? DEFAULT_MAX_RETRIES;
+    const retryDelayMs = this.options.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS;
     const key = stepKey(step);
     const send = (event: StepEvent) => {
       step.statuses[step.kind] = transition(step.statuses[step.kind], event);
@@ -136,16 +154,16 @@ class Pipeline {
 
     let feedback: IncompleteResponseError | undefined;
     for (let attempt = 0; ; attempt++) {
-      if (attempt > 0) await sleep(delay * attempt);
+      if (attempt > 0) await sleep(retryDelayMs * attempt);
       send("START");
       try {
         step.save(await this.generate(state, step, model, feedback));
       } catch (error) {
         feedback = feedbackOf(error);
         state.errors[key] = messageOf(error);
-        const willRetry = attempt < max && isRetryable(error);
+        const willRetry = attempt < maxRetries && isRetryable(error);
         safely("onError", { projectId: state.id }, () =>
-          this.options.onError?.({ key, attempt: attempt + 1, attempts: max + 1, willRetry, error }),
+          this.options.onError?.({ key, attempt: attempt + 1, attempts: maxRetries + 1, willRetry, error }),
         );
         if (willRetry) continue;
         send("FAIL");
@@ -168,7 +186,6 @@ class Pipeline {
       provider: this.options.provider,
       contextMode: this.options.contextMode,
       prompts: this.options.prompts,
-      // Soma no estado; o próximo `onChange` entrega o total para ser salvo.
       onUsage: (usage) => {
         state.usage = addUsage(state.usage, usage);
       },

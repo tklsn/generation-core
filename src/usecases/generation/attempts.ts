@@ -1,6 +1,8 @@
-// O que o pipeline e o `generateArtifact` têm em comum nas tentativas de uma geração.
 import { IncompleteResponseError } from "../../domain/errors.js";
 import type { Usage } from "../../domain/generation/types.js";
+
+export const DEFAULT_MAX_RETRIES = 2;
+export const DEFAULT_RETRY_DELAY_MS = 1500;
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 

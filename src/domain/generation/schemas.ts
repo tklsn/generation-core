@@ -2,9 +2,7 @@
 // As descrições são o texto que o modelo lê; não as edite sem criar nova versão (v2).
 import { z } from "zod";
 
-/** Texto obrigatório, com a descrição que o modelo lê. */
 const text = (description: string) => z.string().min(1).describe(description);
-/** Lista com ao menos um item, com a descrição que o modelo lê. */
 const list = <T extends z.ZodType>(item: T, description: string) => z.array(item).min(1).describe(description);
 
 export const ExpandedPromptSchema = z.object({
@@ -177,7 +175,6 @@ export const StoryListSchema = z.object({
 });
 export type StoryList = z.infer<typeof StoryListSchema>;
 
-/** Nome e descrição da tool de cada passo (o que o modelo vê junto com o schema). */
 export const OUTPUTS = {
   "sofia:starter:expand-prompt": {
     name: "expand_project_description",
