@@ -8,7 +8,6 @@ import {
   generateArtifact,
   generateFrom,
   getPrompt,
-  type MockCall,
   MockProvider,
   type OutputIssue,
   type PromptCatalog,
@@ -20,7 +19,7 @@ import {
 } from "../src/index.js";
 import { requirePrompt } from "../src/prompts/index.js";
 import { generateByField } from "../src/usecases/generation/generators/compact.js";
-import { fastOpts, systemOf, toolName } from "./helpers.js";
+import { callsOf, fastOpts, lastMessage, REPAIR, systemOf, toolName } from "./helpers.js";
 
 const prompts: PromptCatalog = { version: "app-1", get: () => ({ header: "Liste: %{context}%" }) };
 
@@ -36,10 +35,10 @@ const item = (nome: string, ...notas: string[]) => ({ nome, notas });
 function scripted(draft: unknown, ...fixes: unknown[]) {
   let next = 0;
   const provider = new MockProvider((call) => {
-    if (toolName(call) !== "corrigir_trecho") return JSON.stringify(draft);
+    if (toolName(call) !== REPAIR) return JSON.stringify(draft);
     return JSON.stringify({ value: fixes[Math.min(next++, fixes.length - 1)] });
   });
-  const repairs = () => provider.calls.filter((call) => toolName(call) === "corrigir_trecho");
+  const repairs = () => callsOf(provider, REPAIR);
   return { provider, repairs };
 }
 
@@ -50,8 +49,6 @@ const request = (provider: MockProvider) => ({
   prompts,
   schema: ListSchema,
 });
-
-const lastMessage = (call: MockCall) => call.messages.at(-1)!.content;
 
 describe("check do app", () => {
   const wrongTotal = ({ total, itens }: List): OutputIssue[] =>
@@ -82,7 +79,7 @@ describe("check do app", () => {
     const draft = { total: 3, itens: [item(""), item("boa"), item("")] };
     let asked = 0;
     const provider = new MockProvider((call) => {
-      if (toolName(call) !== "corrigir_trecho") return JSON.stringify(draft);
+      if (toolName(call) !== REPAIR) return JSON.stringify(draft);
       // O último item só passa pelo schema, ainda ruim, na última rodada.
       const isLastItem = lastMessage(call).includes("«itens[2]»");
       return JSON.stringify({ value: isLastItem && ++asked === 3 ? item("ruim") : item("") });
@@ -195,7 +192,7 @@ describe("textos e idioma", () => {
     let drafts = 0;
     const provider = new MockProvider((call) => {
       // A primeira tentativa não se conserta; a segunda recebe a correção e acerta.
-      if (toolName(call) === "corrigir_trecho") return "não é JSON";
+      if (toolName(call) === REPAIR) return "não é JSON";
       return JSON.stringify({ total: 1, itens: [item(drafts++ === 0 ? "" : "a")] });
     });
     await generateArtifact({ ...request(provider), ...options });
@@ -212,7 +209,7 @@ describe("textos e idioma", () => {
   it("no perfil compact, também os pedidos por campo, o mais curto e o do que falta", async () => {
     let cut = false;
     const provider = new MockProvider((call) => {
-      if (toolName(call) === "corrigir_trecho") return JSON.stringify({ value: 1 });
+      if (toolName(call) === REPAIR) return JSON.stringify({ value: 1 });
       const asksEpics = "epics" in (call.tool!.parameters!.properties as object);
       if (asksEpics) return JSON.stringify({ epics: [{ name: "a" }] });
       if (cut) return "{}";

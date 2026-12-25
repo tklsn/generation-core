@@ -2,6 +2,7 @@
 // O "banco" guarda strings JSON, como o Dexie do deck; a ponte converte de/para os objetos tipados.
 import { describe, expect, it } from "vitest";
 import {
+  BddSchema,
   DOCUMENT_KINDS,
   MockProvider,
   artifactToMarkdown,
@@ -14,8 +15,7 @@ import {
   type DocumentKind,
   type PipelineState,
 } from "../src/index.js";
-import { BddSchema } from "../src/index.js";
-import { fastOpts, httpError, stepOrRepair, validFor } from "./helpers.js";
+import { BDD, failWhen, fastOpts, fileOf, httpError, stepOrRepair, toolNames, toV1 } from "./helpers.js";
 
 /** O que o Dexie guarda: documentos e BDD como string JSON, texto parcial no mesmo campo enquanto gera. */
 interface Row {
@@ -123,10 +123,9 @@ describe("fluxo do deck: gerar, persistir, falhar, retomar, exportar", () => {
 
   it("falha no meio, a tela mostra o erro; trocar de provedor retoma sem refazer o que já deu certo", async () => {
     const db = makeDb(seed());
-    const broken = new MockProvider((call) => {
-      if (stepOrRepair(call, "generate_project_scope_section")) throw httpError(402, "sem crédito");
-      return validFor(call);
-    });
+    const broken = new MockProvider(
+      failWhen((call) => stepOrRepair(call, "generate_project_scope_section"), httpError(402, "sem crédito")),
+    );
     const first = await db.generate(fastOpts(broken));
     expect(first.state.status.projectScope).toBe("FAILURE");
     expect(db.row.errors.projectScope).toMatch(/sem crédito/);
@@ -137,7 +136,7 @@ describe("fluxo do deck: gerar, persistir, falhar, retomar, exportar", () => {
     expect(second.state.status.projectArchitecture).toBe("SUCCESS");
     expect(second.state.status.epics).toBe("SUCCESS");
     // Só o que faltava foi gerado: nenhum documento anterior ao escopo é pedido de novo.
-    const asked = good.calls.map((c) => c.tool!.name);
+    const asked = toolNames(good);
     expect(asked).not.toContain("expand_project_description");
     expect(asked).not.toContain("generate_project_plan_section");
     expect(asked).toContain("generate_project_scope_section");
@@ -151,7 +150,7 @@ describe("fluxo do deck: gerar, persistir, falhar, retomar, exportar", () => {
 
     const redo = new MockProvider();
     await db.generate(fastOpts(redo), ["bdd", epicId]);
-    expect(redo.calls.map((c) => c.tool!.name)).toEqual(["generate_bdd_scenarios"]);
+    expect(toolNames(redo)).toEqual([BDD]);
     expect(db.row.docs.projectPlan).toBe(before);
     expect(db.row.epics[0]!.status.bdd).toBe("SUCCESS");
   });
@@ -186,15 +185,9 @@ describe("export do deck → import no deck e no Sofia", () => {
   it("arquivo antigo (v1, strings) ainda abre nos dois", async () => {
     const db = makeDb(seed());
     await db.generate(fastOpts(new MockProvider()));
-    const v2 = JSON.parse(JSON.stringify(exportProject(fromRow(db.row))));
-    const v1 = {
-      ...v2,
-      schemaVersion: 1,
-      artifacts: v2.artifacts.map((a: { content: unknown }) => ({ ...a, content: JSON.stringify(a.content) })),
-      epics: v2.epics.map((e: { bdd: unknown }) => ({ ...e, bdd: JSON.stringify(e.bdd) })),
-    };
-    const state = importProject(v1);
-    expect(state.documents.projectPlan).toEqual(v2.artifacts[2].content);
+    const file = fileOf(fromRow(db.row));
+    const state = importProject(toV1(file));
+    expect(state.documents.projectPlan).toEqual(file.artifacts[2].content);
     expect(artifactToMarkdown(state.documents.projectPlan!)).toContain("Tarefas");
   });
 });

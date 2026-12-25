@@ -2,19 +2,23 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
   BddSchema,
-  createState,
   defaultWorkflow,
-  DOCUMENT_STEPS,
+  DOCUMENT_KINDS,
   EpicListSchema,
   EpicNotFoundError,
-  getToolDefinition,
+  ExpandedPromptSchema,
+  exportProject,
+  generateFrom,
+  importProject,
   listPromptKeys,
+  MissingModelError,
   type MockCall,
   MockProvider,
   type NewStep,
   type PipelineOptions,
   ProjectPlanSchema,
   type PromptCatalog,
+  PromptLocaleNotAvailableError,
   PromptNotFoundError,
   retryArtifact,
   runPipeline,
@@ -22,11 +26,23 @@ import {
   type Workflow,
   WorkflowError,
 } from "../src/index.js";
-import { epic, epicsReply, fastOpts, httpError, systemOf, toolName, validFor } from "./helpers.js";
-
-const DOCS = DOCUMENT_STEPS.map((s) => getToolDefinition(s.promptRef)!.name);
-const BDD = "generate_bdd_scenarios";
-const STORIES = "create_user_stories";
+import {
+  BDD,
+  callsOf,
+  contextOf,
+  DOC_TOOLS as DOCS,
+  epic,
+  epicsReply,
+  failWhen,
+  fastOpts,
+  mockEpics,
+  newState as baseState,
+  STORIES,
+  systemOf,
+  toolName,
+  toolNames,
+  validFor,
+} from "./helpers.js";
 
 const Note = z.object({ text: z.string().min(1) });
 
@@ -46,32 +62,24 @@ const step = (kind: string, uses: string[], extra: Partial<NewStep> = {}): NewSt
 const epicStep = (kind: string, uses: string[], extra: Partial<NewStep> = {}) =>
   step(kind, uses, { scope: "epic", ...extra });
 
-const newState = () => createState({ title: "T", prompt: "PROMPT-ORIGINAL", model: "m" });
+const newState = () => baseState({ prompt: "PROMPT-ORIGINAL" });
 
 /** Cada resposta leva o nome da tool, para achar o resultado de um passo no contexto de outro. */
 const mark = (call: MockCall) => validFor(call, { marca: `<${toolName(call)}>` });
 
 const provider = (respond = mark, ...epics: string[]) =>
-  new MockProvider((call) => {
-    if (toolName(call) !== "create_epics" || epics.length === 0) return respond(call);
-    return epicsReply(...epics.map((name) => epic(name)));
-  });
+  epics.length > 0 ? mockEpics(epics, respond) : new MockProvider(respond);
 
 const run = async (workflow: Workflow, mock = provider(), options: Partial<PipelineOptions> = {}) => {
   const state = await runPipeline(newState(), { ...fastOpts(mock), prompts, workflow, ...options });
-  return { state, names: mock.calls.map(toolName), contextOf: (name: string) => contextOf(mock, name) };
+  return { state, mock, names: toolNames(mock), contextOf: (name: string) => contextOf(mock, name) };
 };
-
-const contextOf = (mock: MockProvider, name: string) => systemOf(mock.calls.find((c) => toolName(c) === name)!);
 
 /** Falha enquanto `failing.on` for true. */
 function flaky(failOn: (call: MockCall) => boolean, ...epics: string[]) {
   const failing = { on: true };
   const mock = provider(
-    (call) => {
-      if (failing.on && failOn(call)) throw httpError(400, "ruim");
-      return mark(call);
-    },
+    failWhen((call) => failing.on && failOn(call), undefined, mark),
     ...epics,
   );
   return { mock, failing };
@@ -146,6 +154,32 @@ describe("adicionar passos", () => {
     expect(state.extras!.roadmap!.status).toBe("SUCCESS");
   });
 
+  it("passo que depende de um passo do fim também vai para o fim", () => {
+    const workflow = defaultWorkflow
+      .add(step("roadmap", ["epics"]))
+      .add(step("resumo", ["roadmap"]))
+      .add(step("nota", ["prompt"], { usesPrevious: ["epics"] }));
+
+    expect(workflow.steps.slice(-3).map(({ kind }) => kind)).toEqual(["roadmap", "resumo", "nota"]);
+  });
+
+  it("passo do fim recebe os resultados extras de cada épico", async () => {
+    const workflow = defaultWorkflow.add(epicStep("estimativa", ["description"])).add(step("roadmap", ["epics"]));
+    const { state, contextOf } = await run(workflow);
+
+    const extra = state.epics[0]!.extras!.estimativa!.content;
+    expect(contextOf("roadmap")).toContain(`"estimativa":${JSON.stringify(extra)}`);
+  });
+
+  it("quem recebe um passo não consegue mudar o workflow de onde ele veio", () => {
+    const uses = ["prompt"];
+    const workflow = defaultWorkflow.add(step("riscos", uses));
+    uses.push("epics");
+
+    expect(workflow.steps.find(({ kind }) => kind === "riscos")!.uses).toEqual(["prompt"]);
+    expect(() => defaultWorkflow.change("epics", (s) => ({ uses: (s.uses as string[]).splice(0) }))).toThrow(TypeError);
+  });
+
   it("check é tipado pelo schema e o passo o leva", () => {
     const workflow = defaultWorkflow.add({
       kind: "personas",
@@ -186,6 +220,28 @@ describe("trocar e remover", () => {
     const epics = workflow.steps.find((s) => s.kind === "epics")!;
     expect(epics.uses).toEqual(["prompt", "requirementDocument", "projectScope", "projectArchitecture"]);
     expect(epics).not.toHaveProperty("usesPrevious");
+  });
+});
+
+describe("schema trocado em um passo do pacote", () => {
+  it("falha no próprio passo quando o resultado não serve para quem lê o formato original", async () => {
+    const workflow = defaultWorkflow.change("expandedPrompt", {
+      schema: ExpandedPromptSchema.extend({ overview: z.array(z.string()) }),
+    });
+    const { state } = await run(workflow);
+
+    expect(state.status.expandedPrompt).toBe("FAILURE");
+    expect(state.errors.expandedPrompt).toContain("overview");
+  });
+
+  it("com campos a mais, exporta e importa de volta", async () => {
+    const workflow = defaultWorkflow.change("expandedPrompt", {
+      schema: ExpandedPromptSchema.extend({ publico: z.string() }),
+    });
+    const { state } = await run(workflow);
+
+    const imported = importProject(JSON.stringify(exportProject(state)), { workflow });
+    expect(imported.documents.expandedPrompt).toHaveProperty("publico");
   });
 });
 
@@ -234,7 +290,7 @@ describe("passo extra: falha, retomada, refação e cancelamento", () => {
     const { state } = await run(full);
     const redo = provider();
     await retryArtifact(state, { ...fastOpts(redo), prompts, workflow: full }, "personas");
-    expect(redo.calls.map(toolName)).toEqual(["personas", ...DOCS.slice(1), "create_epics", BDD, STORIES, "roadmap"]);
+    expect(toolNames(redo)).toEqual(["personas", ...DOCS.slice(1), "create_epics", BDD, STORIES, "roadmap"]);
   });
 
   it("refazer um passo por épico mexe só nele, no épico pedido ou em todos", async () => {
@@ -246,7 +302,7 @@ describe("passo extra: falha, retomada, refação e cancelamento", () => {
     await retryArtifact(state, options, "riscos", state.epics[1]!.id);
     expect(redo.calls).toHaveLength(1);
     await retryArtifact(state, options, "riscos");
-    expect(redo.calls.map(toolName)).toEqual(["riscos", "riscos", "riscos"]);
+    expect(toolNames(redo)).toEqual(["riscos", "riscos", "riscos"]);
   });
 
   it("kind fora do workflow ou épico inexistente não mexem no estado", async () => {
@@ -257,6 +313,7 @@ describe("passo extra: falha, retomada, refação e cancelamento", () => {
     await expect(
       retryArtifact(state, { ...options, workflow: defaultWorkflow.add(epicStep("riscos", ["name"])) }, "riscos", "x"),
     ).rejects.toThrow(EpicNotFoundError);
+    await expect(retryArtifact(state, options, "userStories", "outro")).rejects.toThrow(EpicNotFoundError);
     expect(state).toEqual(before);
   });
 
@@ -273,6 +330,54 @@ describe("passo extra: falha, retomada, refação e cancelamento", () => {
 
     await runPipeline(state, { ...fastOpts(provider()), prompts, workflow });
     expect(state.extras!.personas!.status).toBe("SUCCESS");
+  });
+
+  it("erro de um passo que saiu do workflow não fica no estado", async () => {
+    const failing = provider(failWhen(named("riscos")));
+    const { state } = await run(defaultWorkflow.add(step("riscos", ["prompt"])), failing);
+    expect(state.errors).toHaveProperty("riscos");
+
+    await runPipeline(state, fastOpts(failing));
+    expect(state.errors).toEqual({});
+  });
+
+  it("onChange que troca partes do estado por cópias não perde documentos, status, histórias nem extras", async () => {
+    const full = workflow.add(epicStep("estimativa", ["description"]));
+    const { state } = await run(full, provider(), {
+      concurrency: 3,
+      onChange: (s) => {
+        s.documents = { ...s.documents };
+        s.status = { ...s.status };
+        s.epics = s.epics.map((epic) => ({ ...epic, status: { ...epic.status } }));
+      },
+    });
+
+    expect(Object.keys(state.documents)).toEqual(DOCUMENT_KINDS);
+    expect(Object.values(state.status).every((status) => status === "SUCCESS")).toBe(true);
+    expect(state.extras?.personas).toMatchObject({ status: "SUCCESS", content: { text: expect.any(String) } });
+    for (const epic of state.epics) {
+      expect(epic.status).toEqual({ bdd: "SUCCESS", userStories: "SUCCESS" });
+      expect(epic.bdd).toBeDefined();
+      expect(epic.userStories.length).toBeGreaterThan(0);
+      expect(epic.extras?.estimativa?.status).toBe("SUCCESS");
+    }
+  });
+
+  it.each<[string, Partial<PipelineOptions>, new (...args: any[]) => Error]>([
+    ["concurrency inválida", { concurrency: 0 }, RangeError],
+    ["sem modelo", { model: undefined }, MissingModelError],
+    [
+      "gerador próprio sem prompt no idioma",
+      { locale: "en-US", profile: generateFrom(async () => ({})) },
+      PromptLocaleNotAvailableError,
+    ],
+  ])("erro de uso em retryArtifact aparece antes de apagar: %s", async (_, options, error) => {
+    const { state, mock } = await run(defaultWorkflow);
+    state.model = undefined;
+    const before = structuredClone(state);
+
+    await expect(retryArtifact(state, { ...fastOpts(mock), ...options }, "expandedPrompt")).rejects.toThrow(error);
+    expect(state).toEqual(before);
   });
 
   it("passo sem prompt é recusado antes de chamar o modelo", async () => {
@@ -335,13 +440,13 @@ describe("modelo, provedor e perfil por passo", () => {
     await run(workflow, main);
 
     expect(own.calls.map((c) => [toolName(c), c.model])).toEqual([["create_epics", "maior"]]);
-    expect(main.calls.map(toolName)).not.toContain("create_epics");
+    expect(toolNames(main)).not.toContain("create_epics");
     expect(new Set(main.calls.map((c) => c.model))).toEqual(new Set(["m"]));
   });
 
   it("sem modelo no pipeline, basta todos os passos terem o seu", async () => {
     const workflow = defaultWorkflow.steps.reduce((w, s) => w.change(s.kind, { model: "x" }), defaultWorkflow);
-    const state = createState({ title: "T", prompt: "P" });
+    const state = baseState({ model: undefined });
     await runPipeline(state, { provider: provider(), retryDelayMs: 0, workflow });
     expect(state.errors).toEqual({});
   });
@@ -350,7 +455,7 @@ describe("modelo, provedor e perfil por passo", () => {
     const mock = provider();
     await run(defaultWorkflow.change("projectPlan", { profile: "compact" }), mock);
 
-    const calls = mock.calls.filter((c) => toolName(c) === DOCS[2]);
+    const calls = callsOf(mock, DOCS[2]!);
     expect(calls.length).toBeGreaterThan(1);
     expect(systemOf(calls[0]!)).not.toContain("PROMPT-ORIGINAL");
     expect(contextOf(mock, DOCS[3]!)).toContain("PROMPT-ORIGINAL");
@@ -374,7 +479,8 @@ describe("modelo, provedor e perfil por passo", () => {
 
 describe("erros de montagem", () => {
   const withEpicStep = defaultWorkflow.add(epicStep("riscos", ["name"]));
-  const add = (kind: string, uses = ["prompt"]) => defaultWorkflow.add(step(kind, uses));
+  const add = (kind: string, uses = ["prompt"], extra: Partial<NewStep> = {}) =>
+    defaultWorkflow.add(step(kind, uses, extra));
 
   it.each<[string, () => unknown, RegExp]>([
     ["kind repetido", () => add("epics"), /"epics" já existe/],
@@ -407,6 +513,10 @@ describe("erros de montagem", () => {
       () => defaultWorkflow.remove("projectPlan").add(step("projectPlan", ["prompt"])),
       /precisa manter os campos/,
     ],
+    ["passo sem uses", () => defaultWorkflow.change("epics", { uses: undefined }), /sem `uses`/],
+    ["passo sem schema", () => defaultWorkflow.change("epics", { schema: undefined }), /sem `schema`/],
+    ["passo sem name", () => defaultWorkflow.change("epics", { name: undefined }), /sem `name`/],
+    ["schema que não é objeto", () => add("lista", ["prompt"], { schema: z.array(z.string()) }), /z\.object/],
   ])("%s", (_, build, message) => {
     expect(build).toThrow(WorkflowError);
     expect(build).toThrow(message);

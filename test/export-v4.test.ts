@@ -4,23 +4,13 @@ import {
   BddSchema,
   ExpandedPromptSchema,
   InvalidExportError,
-  MockProvider,
-  createState,
   exportProject,
   importProject,
-  runPipeline,
   type ImportOptions,
   type PipelineState,
 } from "../src/index.js";
 import type { StepDefinition } from "../src/domain/generation/steps.js";
-import { epic, epicsReply, fastOpts, validFor } from "./helpers.js";
-
-async function fullProject(): Promise<PipelineState> {
-  const provider = new MockProvider((call) =>
-    call.tool!.name === "create_epics" ? epicsReply(epic("A"), epic("B")) : validFor(call),
-  );
-  return runPipeline(createState({ title: "Meu app", prompt: "uma ideia", model: "m" }), fastOpts(provider));
-}
+import { fileOf, fullProject, toV1 } from "./helpers.js";
 
 async function projectWithExtras(): Promise<PipelineState> {
   const state = await fullProject();
@@ -40,7 +30,6 @@ async function projectWithMoreFields(): Promise<PipelineState> {
   return state;
 }
 
-const fileOf = (state: PipelineState) => JSON.parse(JSON.stringify(exportProject(state)));
 const viaFile = (state: PipelineState, opts?: ImportOptions) => importProject(fileOf(state), opts);
 
 describe("quando sai v3 e quando sai v4", () => {
@@ -190,12 +179,8 @@ describe("importar com o workflow do app", () => {
 describe("versões anteriores", () => {
   it.each([1, 2, 3])("v%i continua sendo lido", async (version) => {
     const state = await fullProject();
-    const file = fileOf(state);
-    file.schemaVersion = version;
-    if (version === 1) {
-      for (const a of file.artifacts) a.content = JSON.stringify(a.content);
-      for (const e of file.epics) e.bdd = JSON.stringify(e.bdd);
-    }
+    const current = fileOf(state);
+    const file = version === 1 ? toV1(current) : { ...current, schemaVersion: version };
     expect(importProject(file, { preserveIds: true })).toEqual(state);
   });
 

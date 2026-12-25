@@ -3,7 +3,6 @@ import { z } from "zod";
 import {
   MockProvider,
   PromptNotFoundError,
-  createState,
   generateArtifact,
   getPrompt,
   listPromptKeys,
@@ -14,7 +13,7 @@ import {
   type Provider,
   type Usage,
 } from "../src/index.js";
-import { fastOpts, httpError, systemOf, toolName } from "./helpers.js";
+import { contextOf, fastOpts, httpError, newState, systemOf, toolName } from "./helpers.js";
 
 const catalog = (entries: Record<string, { header: string; loop?: string[] }>): PromptCatalog => ({
   version: "app-1",
@@ -48,13 +47,11 @@ describe("catálogo de prompts", () => {
   it("no pipeline, o catálogo troca só os prompts que ele tem", async () => {
     const provider = new MockProvider();
     const prompts = catalog({ "sofia:starter:expand-prompt": { header: "MEU PROMPT: %{context}%" } });
-    const state = createState({ title: "T", prompt: "IDEIA", provider: "mock", model: "m" });
+    const state = newState({ prompt: "IDEIA" });
     await runPipeline(state, { ...fastOpts(provider), prompts });
 
-    const expand = provider.calls.find((c) => toolName(c) === "expand_project_description")!;
-    expect(systemOf(expand)).toBe("MEU PROMPT: IDEIA");
-    const plan = provider.calls.find((c) => toolName(c) === "generate_project_plan_section")!;
-    expect(systemOf(plan)).toContain("Seja extremamente detalhado");
+    expect(contextOf(provider, "expand_project_description")).toBe("MEU PROMPT: IDEIA");
+    expect(contextOf(provider, "generate_project_plan_section")).toContain("Seja extremamente detalhado");
     expect(state.status.projectArchitecture).toBe("SUCCESS");
   });
 });

@@ -3,7 +3,7 @@ import { z } from "zod";
 import { stripThinking, visibleText } from "../src/adapters/generation/openai/thinking.js";
 import {
   createProvider,
-  createState,
+  defaultWorkflow,
   generateArtifact,
   MockProvider,
   retryArtifact,
@@ -12,14 +12,28 @@ import {
   toStrictSchema,
 } from "../src/index.js";
 import { parseJsonObject } from "../src/json.js";
-import { epic, epicsReply, fastOpts, httpError, streamReply, toolName, validFor } from "./helpers.js";
+import {
+  BDD,
+  completion,
+  epic,
+  epicsReply,
+  failWhen,
+  fakeFetch,
+  fastOpts,
+  lastMessage,
+  newState,
+  REPAIR,
+  streamReply,
+  toolName,
+  validFor,
+} from "./helpers.js";
 
 const Flows = z.object({ flows: z.array(z.string().min(1)).min(1) });
 
 /** Gera uma lista a partir de `draft`; `fix` responde a cada pedido de reparo. */
 async function generateFlows(draft: string[], fix: () => string) {
   const provider = new MockProvider((call) =>
-    JSON.stringify(toolName(call) === "corrigir_trecho" ? { value: fix() } : { flows: draft }),
+    JSON.stringify(toolName(call) === REPAIR ? { value: fix() } : { flows: draft }),
   );
   const request = { provider, model: "m", promptRef: "sofia:starter:epic-map", context: "x", schema: Flows };
   const result = generateArtifact({ ...request, maxRetries: 0 });
@@ -49,15 +63,39 @@ describe("reparo de listas", () => {
     const { result } = await generateFlows(["Pagar", "Pagar", "Pagar", "Pagar", "Pagar"], () => "Pagar");
     await expect(result).rejects.toThrow("mesmo item repetido");
   });
+
+  it("o único item sem conserto não é descartado: o erro diz o que há de errado nele", async () => {
+    const { result } = await generateFlows(["<a>"], () => "<a>");
+    await expect(result).rejects.toThrow("repete o molde do prompt");
+  });
+});
+
+describe("campo com valor padrão", () => {
+  it("o reparo entra nele", async () => {
+    const schema = z.object({ itens: z.array(z.string().min(3)).default([]) });
+    const provider = new MockProvider((call) => {
+      if (toolName(call) === REPAIR) return JSON.stringify({ value: "corrigido" });
+      return toolName(call) === "lista" ? JSON.stringify({ itens: ["válido", "x"] }) : validFor(call);
+    });
+    const step = {
+      kind: "lista",
+      scope: "project" as const,
+      schema,
+      uses: ["prompt"],
+      prompt: { header: "%{context}%" },
+    };
+    const workflow = defaultWorkflow.add(step);
+    const state = await runPipeline(newState(), { ...fastOpts(provider), maxRetries: 1, workflow });
+
+    expect(state.extras?.lista?.content).toEqual({ itens: ["válido", "corrigido"] });
+  });
 });
 
 describe("épicos", () => {
-  const newState = () => createState({ title: "t", prompt: "p", model: "m" });
-
   it("compact: a segunda pergunta não cria épicos repetidos", async () => {
     const provider = new MockProvider((call) => {
       if (toolName(call) !== "create_epics") return validFor(call);
-      const isSecond = call.messages.at(-1)!.content.startsWith("Compare");
+      const isSecond = lastMessage(call).startsWith("Compare");
       const names = isSecond ? ["Relatórios", "relatórios", "Cadastro"] : ["Cadastro"];
       return epicsReply(...names.map((name) => epic(name)));
     });
@@ -66,10 +104,7 @@ describe("épicos", () => {
   });
 
   it("refazer os épicos apaga os erros dos épicos antigos", async () => {
-    const failing = new MockProvider((call) => {
-      if (toolName(call) === "generate_bdd_scenarios") throw httpError(400);
-      return validFor(call);
-    });
+    const failing = new MockProvider(failWhen((call) => toolName(call) === BDD));
     const state = await runPipeline(newState(), fastOpts(failing));
     expect(Object.keys(state.errors)).toHaveLength(state.epics.length);
     await retryArtifact(state, fastOpts(new MockProvider()), "epics");
@@ -106,13 +141,11 @@ describe("leitura da resposta", () => {
       function: { name: "f", arguments: args },
     });
     const pieces = [call(0, '{"flows":'), call(0, '["a"]}'), call(1, '{"flows":["b"]}')];
-    const fetch = (async (_input: unknown, init?: RequestInit) => {
-      if (!JSON.parse(init?.body as string).stream) {
-        const toolCalls = [call(0, '{"flows":["a"]}'), call(1, '{"flows":["b"]}')];
-        return Response.json({ choices: [{ finish_reason: "tool_calls", message: { tool_calls: toolCalls } }] });
-      }
-      return streamReply(pieces.map((piece) => ({ choices: [{ delta: { tool_calls: [piece] } }] })));
-    }) as typeof globalThis.fetch;
+    const { fetch } = fakeFetch(({ stream }) => {
+      if (stream) return streamReply(pieces.map((piece) => ({ choices: [{ delta: { tool_calls: [piece] } }] })));
+      const toolCalls = [call(0, '{"flows":["a"]}'), call(1, '{"flows":["b"]}')];
+      return completion({ tool_calls: toolCalls }, "tool_calls");
+    });
     const provider = createProvider({ provider: "anthropic", apiKey: "k", fetch });
     const request = { provider, model: "m", promptRef: "sofia:starter:epic-map", context: "x", schema: Flows };
     expect((await generateArtifact(request)).value).toEqual({ flows: ["a"] });
@@ -146,10 +179,7 @@ describe("modo estrito da OpenAI", () => {
   });
 
   it("generateArtifact devolve o null que o schema aceita", async () => {
-    const fetch = (async () =>
-      Response.json({
-        choices: [{ finish_reason: "stop", message: { content: '{"title":"a","due":null,"note":null}' } }],
-      })) as unknown as typeof globalThis.fetch;
+    const { fetch } = fakeFetch(() => completion({ content: '{"title":"a","due":null,"note":null}' }));
     const schema = z.object({ title: z.string(), due: z.string().nullable(), note: z.string().optional() });
     const provider = createProvider({ provider: "openai", apiKey: "k", fetch });
     const { value } = await generateArtifact({

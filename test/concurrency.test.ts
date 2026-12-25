@@ -1,12 +1,22 @@
 import { describe, expect, it } from "vitest";
-import { createProvider, createState, type MockCall, MockProvider, runPipeline } from "../src/index.js";
-import { epic, epicsReply, fastOpts, httpError, systemOf, toolName, validFor } from "./helpers.js";
+import { createProvider, type MockCall, MockProvider, runPipeline } from "../src/index.js";
+import {
+  BDD,
+  completion,
+  epic,
+  epicsReply,
+  failWhen,
+  fakeFetch,
+  fastOpts,
+  newState,
+  STORIES,
+  systemOf,
+  toolName,
+  toolNames,
+  validFor,
+} from "./helpers.js";
 
 const EPICS = ["Alfa", "Beta", "Gama", "Delta"];
-const BDD = "generate_bdd_scenarios";
-const STORIES = "create_user_stories";
-
-const newState = () => createState({ title: "T", prompt: "P", model: "m" });
 const epicOf = (call: MockCall) => EPICS.find((name) => systemOf(call).includes(`épico ${name}`));
 
 /** Provedor com 4 épicos e resposta demorada; anota o início e o fim de cada chamada. */
@@ -35,7 +45,7 @@ describe("concurrency", () => {
     const { provider, seen } = slowProvider();
     await runPipeline(newState(), fastOpts(provider));
     expect(seen.max).toBe(1);
-    expect(provider.calls.slice(6).map(toolName)).toEqual([...EPICS.map(() => BDD), ...EPICS.map(() => STORIES)]);
+    expect(toolNames(provider).slice(6)).toEqual([...EPICS.map(() => BDD), ...EPICS.map(() => STORIES)]);
   });
 
   it("roda épicos em paralelo até o limite; documentos e épicos seguem em série", async () => {
@@ -56,10 +66,7 @@ describe("concurrency", () => {
   });
 
   it("falha em um épico não atrapalha os outros", async () => {
-    const { provider } = slowProvider((call) => {
-      if (toolName(call) === BDD && epicOf(call) === "Beta") throw httpError(400, "ruim");
-      return validFor(call);
-    });
+    const { provider } = slowProvider(failWhen((call) => toolName(call) === BDD && epicOf(call) === "Beta"));
     const state = await runPipeline(newState(), { ...fastOpts(provider), concurrency: 4 });
     expect(state.epics.map((e) => e.status.bdd)).toEqual(["SUCCESS", "FAILURE", "SUCCESS", "SUCCESS"]);
     expect(state.epics.map((e) => e.status.userStories)).toEqual(["SUCCESS", undefined, "SUCCESS", "SUCCESS"]);
@@ -68,10 +75,13 @@ describe("concurrency", () => {
 
   it("histórias que ficaram sem o BDD saem na execução seguinte, com ele no contexto", async () => {
     let fail = true;
-    const { provider } = slowProvider((call) => {
-      if (fail && toolName(call) === BDD && epicOf(call) === "Beta") throw httpError(400, "ruim");
-      return validFor(call, toolName(call) === BDD ? { marca: "MARCA-BDD" } : {});
-    });
+    const { provider } = slowProvider(
+      failWhen(
+        (call) => fail && toolName(call) === BDD && epicOf(call) === "Beta",
+        undefined,
+        (call) => validFor(call, toolName(call) === BDD ? { marca: "MARCA-BDD" } : {}),
+      ),
+    );
     const state = await runPipeline(newState(), fastOpts(provider));
     fail = false;
     const before = provider.calls.length;
@@ -82,10 +92,7 @@ describe("concurrency", () => {
   });
 
   it('no contexto "previous" as histórias não usam o BDD, então não dependem dele', async () => {
-    const { provider } = slowProvider((call) => {
-      if (toolName(call) === BDD) throw httpError(400, "ruim");
-      return validFor(call);
-    });
+    const { provider } = slowProvider(failWhen((call) => toolName(call) === BDD));
     const state = await runPipeline(newState(), { ...fastOpts(provider), contextMode: "previous" });
     expect(state.epics.map((e) => e.status)).toEqual(EPICS.map(() => ({ bdd: "FAILURE", userStories: "SUCCESS" })));
   });
@@ -114,18 +121,11 @@ describe("concurrency", () => {
 
 describe("pedidos simultâneos no provedor", () => {
   it("os dois se adaptam quando o servidor recusa a mesma parte", async () => {
-    const provider = createProvider({
-      provider: "anthropic",
-      apiKey: "k",
-      fetch: (async (_url: unknown, init?: RequestInit) => {
-        const { messages } = JSON.parse(init!.body as string) as { messages: { role: string }[] };
-        const rejected = messages.some((m) => m.role === "system");
-        const body = rejected
-          ? { error: { message: "system role not supported" } }
-          : { choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: "oi" } }] };
-        return Response.json(body, { status: rejected ? 400 : 200 });
-      }) as typeof fetch,
+    const { fetch } = fakeFetch(({ messages }) => {
+      if (!messages.some((m: { role: string }) => m.role === "system")) return completion({ content: "oi" });
+      return Response.json({ error: { message: "system role not supported" } }, { status: 400 });
     });
+    const provider = createProvider({ provider: "anthropic", apiKey: "k", fetch });
     const ask = () => provider.chat([{ role: "system", content: "s" }], "m");
     await expect(Promise.all([ask(), ask()])).resolves.toEqual(["oi", "oi"]);
   });
