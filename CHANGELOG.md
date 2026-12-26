@@ -1,6 +1,19 @@
 # Changelog
 
 
+## v0.5.6
+
+[compare changes](https://github.com/tklsn/generation-core/compare/v0.5.5...v0.5.6)
+
+### 🤖 CI
+
+- Publica por tag, criada com `pnpm release` ([b4b3307](https://github.com/tklsn/generation-core/commit/b4b3307))
+- Cria a release no GitHub, marcada como Latest ([00073fd](https://github.com/tklsn/generation-core/commit/00073fd))
+
+### ❤️ Contributors
+
+- Sidney Alex
+
 ## v0.5.5
 
 [compare changes](https://github.com/tklsn/generation-core/compare/v0.5.4...v0.5.5)
