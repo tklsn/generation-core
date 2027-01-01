@@ -65,3 +65,14 @@ export function extractJson(raw: string): string | null {
   const found = parseJsonObject(raw);
   return found && JSON.stringify(found);
 }
+
+/** O id dos componentes da arquitetura é do app: fica fora do texto mostrado e do que vai ao modelo. */
+export function withoutComponentIds(components: unknown): unknown {
+  if (!Array.isArray(components)) return components;
+  return components.map((component: unknown) => {
+    // `technology` separa o componente da arquitetura de uma lista `components` criada pelo app.
+    if (typeof component !== "object" || component === null || !("technology" in component)) return component;
+    const { id: _id, ...rest } = component as Record<string, unknown>;
+    return rest;
+  });
+}

@@ -1,4 +1,5 @@
 import type { z } from "zod";
+import { withoutComponentIds } from "../../json.js";
 import type { OutputIssue } from "../errors.js";
 import { type StepEvent, transition } from "./machine.js";
 import { type Bdd, type EpicList, OUTPUTS, type StoryList } from "./schemas.js";
@@ -163,11 +164,17 @@ const statusIn = (statuses: () => Statuses, kind: string) => ({
   },
 });
 
+function forContext(kind: DocumentKind, document: unknown): unknown {
+  if (kind !== "projectArchitecture" || typeof document !== "object" || document === null) return document;
+  const { components } = document as Record<string, unknown>;
+  return components === undefined ? document : { ...document, components: withoutComponentIds(components) };
+}
+
 function documentSlot(state: PipelineState, kind: DocumentKind): Slot {
   const documents = () => state.documents as Record<string, unknown>;
   return {
     ...statusIn(() => state.status, kind),
-    content: () => documents()[kind],
+    content: () => forContext(kind, documents()[kind]),
     save: (value) => {
       documents()[kind] = value;
     },
