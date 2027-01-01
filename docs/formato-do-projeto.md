@@ -45,6 +45,7 @@ O arquivo que guarda um projeto ou o leva de um app para outro. É um JSON só, 
 | `epics[].extras`      | O mesmo, para os passos por épico                                              |
 | Documentos e BDD      | Campos que o app acrescentou ao schema de um passo, mantidos na ida e na volta |
 
+- Cada componente da arquitetura aceita um `id` do app (`IdentifiedProjectArchitectureSchema`). Com ele o arquivo sai v4 e o id é mantido na ida e na volta, mesmo sem `preserveIds`; sem ele, continua v3. O id não vai ao modelo nem ao Markdown.
 - `content` é qualquer JSON e não é alterado, nem quando os ids são trocados.
 - O conteúdo dos extras e os campos a mais vão para o arquivo como estão: o app não pode guardar segredos neles.
 - **Um app com um pacote sem suporte ao v4 recusa o arquivo** e pede para atualizar.

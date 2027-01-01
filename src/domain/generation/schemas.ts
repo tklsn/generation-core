@@ -118,7 +118,14 @@ export const ProjectArchitectureSchema = z.object({
     "Todas as decisões arquiteturais relevantes com justificativa. Inclua alternativas consideradas e motivo da escolha adotada.",
   ),
 });
-export type ProjectArchitecture = z.infer<typeof ProjectArchitectureSchema>;
+
+// São dois schemas: o de cima vai ao modelo, que inventaria ids (no modo estrito, o opcional vira obrigatório).
+// Este é para o app que lê ou grava a arquitetura e quer conservar o id de cada componente.
+const { components } = ProjectArchitectureSchema.shape;
+export const IdentifiedProjectArchitectureSchema = ProjectArchitectureSchema.extend({
+  components: list(components.element.extend({ id: z.string().min(1).optional() }), components.description!),
+});
+export type ProjectArchitecture = z.infer<typeof IdentifiedProjectArchitectureSchema>;
 
 export const BddSchema = z.object({
   features: list(

@@ -1,3 +1,5 @@
+import { withoutComponentIds } from "./json.js";
+
 export const FIELD_LABELS: Record<string, string> = {
   overview: "Visão Geral",
   features: "Funcionalidades",
@@ -85,7 +87,8 @@ export function artifactToMarkdown(content: string | object, labels?: Record<str
     if (typeof value === "string") lines.push(value);
     else if (isStringArray(value)) lines.push(bullets(value));
     else if (Array.isArray(value)) {
-      for (const item of value) lines.push(...itemLines(item as Record<string, unknown>, 4, allLabels));
+      const items = key === "components" ? (withoutComponentIds(value) as unknown[]) : value;
+      for (const item of items) lines.push(...itemLines(item as Record<string, unknown>, 4, allLabels));
     }
   }
   return lines.join("\n");
